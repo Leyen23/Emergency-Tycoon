@@ -17,6 +17,16 @@ enum class Priority //gravedad para clasificalos
     High = 3
 };
 
+enum class TriageColor {
+    Yellow,
+    Orange,
+    Red,
+    Black
+};
+
+TriageColor triageColorForPriority(Priority priority);
+std::string toString(TriageColor color);
+
 enum class Personality //posibilidades de generacion de pacientes 
 {
     Calm, // paciente perfecto.
@@ -53,6 +63,7 @@ class Patient
 
         //metodos de acceso
         int getid() const;
+        int getage() const;
         const std::string& getname() const;
         Priority getpriority() const;
         Personality getpersonality() const;

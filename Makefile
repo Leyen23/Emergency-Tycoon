@@ -1,49 +1,63 @@
-# Makefile - Emergency Tycoon (C++ + SFML)
+CXX ?= g++
+CXXFLAGS ?= -std=c++17 -Wall -Wextra -Wpedantic -Iinclude
 
-# Compilador y flags
-CXX        := clang++
-CXXFLAGS   := -std=c++17 -Wall -Wextra -Iinclude
+BUILD_DIR := out
+SFML_USER_ROOT := $(HOME)/.local/usr
+SFML_ROOT ?= $(if $(wildcard $(SFML_USER_ROOT)/include/SFML/Graphics.hpp),$(SFML_USER_ROOT),/usr)
+WITH_SFML ?= $(if $(wildcard $(SFML_ROOT)/include/SFML/Graphics.hpp),1,0)
+MULTIARCH := $(shell $(CXX) -print-multiarch)
 
-# Librerías SFML
-SFML_LIBS  := -lsfml-graphics -lsfml-window -lsfml-system
+ifeq ($(WITH_SFML),1)
+BUILD_FLAVOR := sfml
+GAME_SRCS := $(wildcard src/game/*.cpp)
+CXXFLAGS += -DEM_TYCOON_WITH_SFML=1 -I$(SFML_ROOT)/include
+SFML_LIBS := -L$(SFML_ROOT)/lib/$(MULTIARCH) -Wl,--disable-new-dtags -Wl,-rpath,$(SFML_ROOT)/lib/$(MULTIARCH) -lsfml-graphics -lsfml-window -lsfml-system
+else
+BUILD_FLAVOR := terminal
+GAME_SRCS := $(filter-out src/game/GraphicalApp.cpp,$(wildcard src/game/*.cpp))
+SFML_LIBS :=
+endif
 
-# Directorios
-BUILD_DIR  := build
-OBJ_DIR    := $(BUILD_DIR)/obj
+OBJ_DIR := $(BUILD_DIR)/obj-$(BUILD_FLAVOR)
+CORE_SRCS := $(wildcard src/core/*.cpp)
+SIM_SRCS := $(wildcard src/simulation/*.cpp)
+APP_SRCS := $(CORE_SRCS) $(SIM_SRCS) $(GAME_SRCS)
+APP_OBJS := $(patsubst src/%.cpp,$(OBJ_DIR)/%.o,$(APP_SRCS))
+APP := $(BUILD_DIR)/emergency_tycoon
+TESTS := $(BUILD_DIR)/emergency_tycoon_tests
+SANITIZED_TESTS := $(BUILD_DIR)/emergency_tycoon_tests_sanitized
+TEST_SRCS := $(CORE_SRCS) $(SIM_SRCS) tests/SimulationTests.cpp
+SANITIZE_FLAGS := -fsanitize=address,undefined -fno-omit-frame-pointer -D_GLIBCXX_ASSERTIONS
 
-# Fuentes
-CORE_INCLUDE    := $(wildcard include/core/*.hpp)
-CORE_SRCS      := $(wildcard src/core/*.cpp)
-GAME_INCLUDE     := $(wildcard include/game/*.hpp)
-GAME_SRCS      := $(wildcard src/game/*.cpp)
-SIM_SRCS       := $(wildcard include/simulation/*.hpp)
-SIM_SRCS       := $(wildcard src/simulation/*.cpp)
-SRCS           := $(CORE_SRCS) $(GAME_SRCS) $(SIM_SRCS)
+.PHONY: all run test sanitize clean
 
-# Objetos
-OBJS := $(patsubst src/%.cpp,$(OBJ_DIR)/%.o,$(SRCS))
+all: $(APP)
 
-# Ejecutable principal
-TARGET := emergency_tycoon
+run: $(APP)
+	./$(APP)
 
-# Regla por defecto
-all: $(TARGET)
-
-# Enlazado
-$(TARGET): $(OBJS)
+$(APP): $(APP_OBJS)
 	$(CXX) $(CXXFLAGS) -o $@ $^ $(SFML_LIBS)
 
-# Compilación de cada fuente
 $(OBJ_DIR)/%.o: src/%.cpp
 	@mkdir -p $(dir $@)
-	$(CXX) $(CXXFLAGS) -c $< -o $@
+	$(CXX) $(CXXFLAGS) -MMD -MP -c $< -o $@
 
-# Regla para tests (opcional)
-.PHONY: test
-test:
-	@echo "Ejecuta tus tests aquí"
+$(TESTS): $(TEST_SRCS)
+	@mkdir -p $(BUILD_DIR)
+	$(CXX) $(CXXFLAGS) $^ -o $@
 
-# Limpiar
-.PHONY: clean
+test: $(TESTS)
+	./$(TESTS)
+
+$(SANITIZED_TESTS): $(TEST_SRCS)
+	@mkdir -p $(BUILD_DIR)
+	$(CXX) $(CXXFLAGS) $(SANITIZE_FLAGS) $^ -o $@
+
+sanitize: $(SANITIZED_TESTS)
+	ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=print_stacktrace=1 ./$(SANITIZED_TESTS)
+
 clean:
-	rm -rf $(BUILD_DIR) $(TARGET)
+	rm -rf $(BUILD_DIR)
+
+-include $(APP_OBJS:.o=.d)

@@ -1,5 +1,6 @@
 #include "core/Symptoms.hpp"
 #include "core/Patient.hpp"
+#include <stdexcept>
 
 namespace core 
 {
@@ -27,7 +28,13 @@ namespace core
         }
     }
 
-Injury::Injury(InjuryType type, int severity) : type_(type), severity_(severity) {}
+Injury::Injury(InjuryType type, int severity) : type_(type), severity_(severity) {
+    if (severity < 1 || severity > 3) {
+        throw std::out_of_range("Injury severity must be between 1 and 3");
+    }
+}
+
+Injury::Injury(InjuryType type) : Injury(type, defaultSeverity(type)) {}
 
     InjuryType Injury::gettypeinjury() const
     {

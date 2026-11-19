@@ -1,5 +1,6 @@
 
 #include "core/Hash.hpp"
+#include <string>
 //kv (clave-valor)
 
 namespace core
@@ -7,7 +8,8 @@ namespace core
     template<typename Key, typename T>
 
     HashTable<Key, T>::HashTable(size_t bucketcount, double maxloadfactor)
-    : buckets_(bucketcount), elementcount_(0), maxloadfactor_(maxloadfactor){}
+    : buckets_(bucketcount == 0 ? 1 : bucketcount), elementcount_(0),
+      maxloadfactor_(maxloadfactor > 0.0 ? maxloadfactor : 0.75){}
 
 //insert el vlor o actualiza para la clave
 template<typename Key, typename T>
@@ -101,7 +103,13 @@ T& HashTable<Key, T>::operator[](const Key& key)
         rehash(buckets_.size() * 2);
     }
 
-    return buckets_[idx].back().second;
+    idx = bucketIndex(key);
+    for (auto& kv : buckets_[idx]) {
+        if (kv.first == key) {
+            return kv.second;
+        }
+    }
+    throw std::logic_error("HashTable::operator[]: inserted key was lost");
 }
 
 // Comprueba si existe la clave

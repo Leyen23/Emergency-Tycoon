@@ -1,59 +1,51 @@
+#include "game/Game.hpp"
+
+#ifdef EM_TYCOON_WITH_SFML
+#include "game/GraphicalApp.hpp"
+#endif
+
+#include <cstdint>
+#include <exception>
 #include <iostream>
-#include "core/GeneratorPatient.hpp"
-#include "core/Symptoms.hpp"
+#include <random>
+#include <string>
 
-// Función auxiliar para convertir enums a strings
-std::string toString(core::Personality p) {
-    switch(p) {
-        case core::Personality::Calm: return "Calm";
-        case core::Personality::Depressive: return "Depressive";
-        case core::Personality::Neutral: return "Neutral";
-        default: return "Unknown";
-    }
-}
+int main(int argc, char* argv[]) {
+    std::uint32_t seed = std::random_device{}();
+    bool useTerminal = false;
+    bool hasSeed = false;
 
-std::string toString(core::Gender g) {
-    switch(g) {
-        case core::Gender::Male: return "Male";
-        case core::Gender::Female: return "Female";
-        case core::Gender::Other: return "Other";
-        default: return "Unknown";
-    }
-}
-
-std::string toString(core::Agegroup a) {
-    switch(a) {
-        case core::Agegroup::Child: return "Child";
-        case core::Agegroup::Teen: return "Teen";
-        case core::Agegroup::Adult: return "Adult";
-        case core::Agegroup::Older_adult: return "Older Adult";
-        default: return "Unknown";
-    }
-}
-
-int main() {
-    core::PatientGenerator generator;
-    
-    // Generar paciente aleatorio
-    core::Patient patient = generator.generatePatient();
-
-    // Mostrar datos básicos
-    std::cout << "=== PACIENTE GENERADO ===" << "\n";
-    std::cout << "Nombre: " << patient.getname() << "\n";
-    std::cout << "Edad: " << patient.getname() << " (" << toString(patient.getAgeGroup()) << ")\n";
-    std::cout << "Género: " << toString(patient.getgender()) << "\n";
-    std::cout << "Personalidad: " << toString(patient.getpersonality()) << "\n";
-    std::cout << "Prioridad: " << static_cast<int>(patient.getpriority()) << "\n";
-
-    // Mostrar historial médico (HashTable)
-    std::cout << "\n=== HISTORIAL MÉDICO ===" << "\n";
-    const auto& history = patient.getHistory();
-    for (size_t i = 1; i <= patient.getInjuries().size(); ++i) {
-        std::string key = "Injury_" + std::to_string(i);
-        if (history.contains(key)) {
-            std::cout << key << ": " << history.at(key) << "\n";
+    for (int index = 1; index < argc; ++index) {
+        const std::string argument = argv[index];
+        if (argument == "--terminal") {
+            useTerminal = true;
+            continue;
+        }
+        if (hasSeed) {
+            std::cerr << "Uso: emergency_tycoon [semilla] [--terminal]\n";
+            return 1;
+        }
+        try {
+            seed = static_cast<std::uint32_t>(std::stoul(argument));
+            hasSeed = true;
+        } catch (const std::exception&) {
+            std::cerr << "Argumento inválido. Uso: emergency_tycoon [semilla] [--terminal]\n";
+            return 1;
         }
     }
 
+#ifndef EM_TYCOON_WITH_SFML
+    (void)useTerminal;
+#endif
+
+#ifdef EM_TYCOON_WITH_SFML
+    if (!useTerminal) {
+        GraphicalApp app(seed);
+        return app.run();
+    }
+#endif
+
+    Game game(seed);
+    game.run();
     return 0;
 }

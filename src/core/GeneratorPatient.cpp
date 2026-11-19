@@ -1,139 +1,144 @@
-#include <array>
-#include <string>
-#include <vector>
 #include "core/GeneratorPatient.hpp"
 
+#include <array>
+#include <sstream>
+#include <string>
 
 namespace core {
 
 PatientGenerator::PatientGenerator() : rng_(std::random_device{}()) {}
 
-Patient PatientGenerator::generatePatient() 
-    
-{
-    static int nextId = 1;
-    int id = nextId++;
-    Gender gender = generateRandomGender();
-    std::string name = generateRandomName(gender);
-    int age = generateRandomAge();
-    Personality personality = generateRandomPersonality();
-    Priority priority = generateRandomPriority();
+PatientGenerator::PatientGenerator(std::uint32_t seed) : rng_(seed) {}
 
-    // Crear paciente
-    Patient patient(id, name, priority, personality, gender, age);
+Patient PatientGenerator::generatePatient() {
+    return generatePatientImpl(false, InjuryType::Cut);
+}
 
-    // Generar 1-3 lesiones aleatorias
+Patient PatientGenerator::generatePatient(InjuryType primaryInjury) {
+    return generatePatientImpl(true, primaryInjury);
+}
+
+std::string PatientGenerator::getEngineState() const {
+    std::ostringstream output;
+    output << rng_;
+    return output.str();
+}
+
+int PatientGenerator::getNextId() const {
+    return nextId_;
+}
+
+bool PatientGenerator::restoreState(const std::string& engineState, int nextId) {
+    if (nextId < 1) {
+        return false;
+    }
+    std::istringstream input(engineState);
+    std::mt19937 restored;
+    if (!(input >> restored)) {
+        return false;
+    }
+    rng_ = restored;
+    nextId_ = nextId;
+    return true;
+}
+
+Patient PatientGenerator::generatePatientImpl(bool forcePrimaryInjury,
+                                              InjuryType primaryInjury) {
+    const Gender gender = generateRandomGender();
+    const std::string name = generateRandomName(gender);
+    const int age = generateRandomAge();
+
     std::uniform_int_distribution<int> injuryCountDist(1, 3);
-    int numInjuries = injuryCountDist(rng_);
+    const int numInjuries = injuryCountDist(rng_);
+    std::vector<Injury> injuries;
+    injuries.reserve(static_cast<std::size_t>(numInjuries));
 
-    for (int i = 0; i < numInjuries; ++i) 
-        {
-        InjuryType injuryType = generateRandomInjury();
-        int severity = generateRandomSeverity();
-        Injury injury(injuryType, severity);
-        
-        patient.addInjury(injury);
-        
-        // Registrar en historial médico (HashTable)
-        std::string key = "Injury_" + std::to_string(i + 1);
-        std::string value = toString(injuryType) + " (Severity: " + std::to_string(severity) + ")";
-        patient.addhistory(key, value);
+    for (int i = 0; i < numInjuries; ++i) {
+        const InjuryType type = (i == 0 && forcePrimaryInjury)
+                                    ? primaryInjury
+                                    : generateRandomInjury();
+        injuries.emplace_back(type, generateRandomSeverity());
     }
 
+    int maximumSeverity = 0;
+    for (const Injury& injury : injuries) {
+        if (injury.getseverity() > maximumSeverity) {
+            maximumSeverity = injury.getseverity();
+        }
+    }
+    const Priority priority = maximumSeverity >= 3 ? Priority::High
+                              : maximumSeverity == 2 ? Priority::Medium
+                                                     : Priority::Low;
+
+    Patient patient(nextId_++, name, priority, generateRandomPersonality(),
+                    gender, age);
+    for (std::size_t i = 0; i < injuries.size(); ++i) {
+        patient.addInjury(injuries[i]);
+        const std::string key = "Injury_" + std::to_string(i + 1);
+        const std::string value = toString(injuries[i].gettypeinjury()) +
+                                  " (Severity: " +
+                                  std::to_string(injuries[i].getseverity()) + ")";
+        patient.addhistory(key, value);
+    }
     return patient;
 }
 
-// Generar nombre aleatorio
-std::string PatientGenerator::generateRandomName(Gender gender) 
-    { 
-    
-    static std::array<std::string, 10> maleNames = 
-        {  
-        "Alex", "Jesus", "Gustavo", "Jorge", "Leonardo", "Diego", "Ivan", "Pedro", "Franklin", "Valmore"  
-    };  
-    static std::array<std::string, 10> femaleNames =
-        {  
-        "Saray", "Maria", "Evelyn", "Grace", "Janeth", "Maira", "Yoaana", "Sofia", "Sabrina", "Irina"  
-    };  
+std::string PatientGenerator::generateRandomName(Gender gender) {
+    static const std::array<std::string, 10> maleNames = {
+        "Alex", "Jesus", "Gustavo", "Jorge", "Leonardo", "Diego",
+        "Ivan", "Pedro", "Franklin", "Valmore"};
+    static const std::array<std::string, 10> femaleNames = {
+        "Saray", "Maria", "Evelyn", "Grace", "Janeth", "Maira",
+        "Yoaana", "Sofia", "Sabrina", "Irina"};
+    static const std::array<std::string, 10> otherNames = {
+        "Alex", "Ariel", "Cruz", "Dani", "Noa", "Paz", "Ren",
+        "Sam", "Sol", "Taylor"};
 
-    std::uniform_int_distribution<size_t> dist(0, maleNames.size() - 1);  
-
-    // Usa el género para seleccionar la lista
-    if (gender == Gender::Male) 
-        {  
-        return maleNames[dist(rng_)];  
-    } 
-    else 
-        {  
-        return femaleNames[dist(rng_)];  
+    std::uniform_int_distribution<std::size_t> distribution(0, 9);
+    if (gender == Gender::Male) {
+        return maleNames[distribution(rng_)];
     }
-}
-
-// Generar edad entre 1-100 y asegurar que corresponda a un Agegroup
-int PatientGenerator::generateRandomAge() 
-    {
-    std::uniform_int_distribution<int> ageDist(1, 100);
-    return ageDist(rng_);
-}
-
-// Determinar Agegroup basado en la edad
-Agegroup PatientGenerator::determineAgeGroup(int age) 
-    {
-    if (age >= 60) 
-        {
-        return Agegroup::Older_adult;
+    if (gender == Gender::Female) {
+        return femaleNames[distribution(rng_)];
     }
-
-    else if (age >= 22) 
-        {
-        return Agegroup::Adult;
-    }
-    else if (age >= 14)
-        {
-        return Agegroup::Teen;
-    }
-    
-    else if (age >= 6)
-        {
-        return Agegroup::Child;
-    } 
-
-    else return Agegroup::Child; 
+    return otherNames[distribution(rng_)];
 }
 
-// Generar género aleatorio
-Gender PatientGenerator::generateRandomGender()
-    {
-    std::uniform_int_distribution<int> dist(0, 2);
-    return static_cast<Gender>(dist(rng_));
+int PatientGenerator::generateRandomAge() {
+    std::uniform_int_distribution<int> distribution(6, 100);
+    return distribution(rng_);
 }
 
-// Generar tipo de lesión aleatoria (según enum InjuryType)
-InjuryType PatientGenerator::generateRandomInjury() 
-    {
-    std::uniform_int_distribution<int> dist(0, 3);
-    return static_cast<InjuryType>(dist(rng_));
+Agegroup PatientGenerator::determineAgeGroup(int age) {
+    if (age >= 60) return Agegroup::Older_adult;
+    if (age >= 22) return Agegroup::Adult;
+    if (age >= 14) return Agegroup::Teen;
+    return Agegroup::Child;
 }
 
-// Generar severidad (1-3)
-int PatientGenerator::generateRandomSeverity() 
-    {
-    std::uniform_int_distribution<int> dist(1, 3);
-    return dist(rng_);
+Gender PatientGenerator::generateRandomGender() {
+    std::uniform_int_distribution<int> distribution(0, 2);
+    return static_cast<Gender>(distribution(rng_));
 }
 
-// Generar personalidad aleatoria
-Personality PatientGenerator::generateRandomPersonality() 
-    {
-    std::uniform_int_distribution<int> dist(0, 2);
-    return static_cast<Personality>(dist(rng_));
+InjuryType PatientGenerator::generateRandomInjury() {
+    std::uniform_int_distribution<int> distribution(0, 3);
+    return static_cast<InjuryType>(distribution(rng_));
 }
 
-// Generar prioridad aleatoria
-Priority PatientGenerator::generateRandomPriority() 
-    {
-    std::uniform_int_distribution<int> dist(1, 3);
-    return static_cast<Priority>(dist(rng_));
+int PatientGenerator::generateRandomSeverity() {
+    std::uniform_int_distribution<int> distribution(1, 3);
+    return distribution(rng_);
 }
 
-} 
+Personality PatientGenerator::generateRandomPersonality() {
+    std::uniform_int_distribution<int> distribution(0, 2);
+    return static_cast<Personality>(distribution(rng_));
+}
+
+Priority PatientGenerator::generateRandomPriority() {
+    std::uniform_int_distribution<int> distribution(1, 3);
+    return static_cast<Priority>(distribution(rng_));
+}
+
+} // namespace core

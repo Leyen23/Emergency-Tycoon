@@ -5,6 +5,25 @@
 namespace core 
 {
 
+TriageColor triageColorForPriority(Priority priority) {
+    switch (priority) {
+        case Priority::Low: return TriageColor::Yellow;
+        case Priority::Medium: return TriageColor::Orange;
+        case Priority::High: return TriageColor::Red;
+    }
+    return TriageColor::Yellow;
+}
+
+std::string toString(TriageColor color) {
+    switch (color) {
+        case TriageColor::Yellow: return "Amarillo";
+        case TriageColor::Orange: return "Naranja";
+        case TriageColor::Red: return "Rojo";
+        case TriageColor::Black: return "Negro";
+    }
+    return "Desconocido";
+}
+
 Patient::Patient(int id,
                 const std::string& name,
                 Priority priority,
@@ -22,6 +41,10 @@ Patient::Patient(int id,
 
 int Patient::getid() const {
     return id_;
+}
+
+int Patient::getage() const {
+    return age_;
 }
 
 const std::string& Patient::getname() const {
