@@ -1,4 +1,5 @@
 #include "simulation/Simulation.hpp"
+#include "simulation/DoctorBehaviorTree.hpp"
 
 #include <algorithm>
 #include <array>
@@ -73,6 +74,7 @@ TreatmentRequirements getTreatmentRequirements(const core::Patient& patient) {
             addSupply(needs, core::SupplyType::Medicalkit_little);
             if (injury.getseverity() >= 3) {
                 addSupply(needs, core::SupplyType::oxygen);
+                needs.needsRespirator = true;
             }
             break;
         case core::Cut:
@@ -88,6 +90,7 @@ TreatmentRequirements getTreatmentRequirements(const core::Patient& patient) {
             if (injury.getseverity() >= 3) {
                 addSupply(needs, core::SupplyType::oxygen);
             }
+            needs.needsBloodAnalyzer = true;
             break;
         }
     }
@@ -95,8 +98,7 @@ TreatmentRequirements getTreatmentRequirements(const core::Patient& patient) {
 }
 
 Simulation::Simulation(std::uint32_t seed)
-    : rng_(seed), triageTreap_(seed ^ 0x9e3779b9u),
-      patientGenerator_(seed), resources_(startingFunds) {
+    : rng_(seed), patientGenerator_(seed), resources_(startingFunds) {
     resources_.addsupply(core::SupplyType::Medicankit_Big, 3);
     resources_.addsupply(core::SupplyType::Medicalkit_little, 8);
     resources_.addsupply(core::SupplyType::Bandage, 8);
@@ -107,6 +109,8 @@ Simulation::Simulation(std::uint32_t seed)
     resources_.addsupply(core::SupplyType::oxygen, 3);
     resources_.addsupply(core::SupplyType::alcohol, 8);
     resources_.addmachine(core::MachineType::Xray, 1);
+    resources_.addmachine(core::MachineType::Respirator, 1);
+    resources_.addmachine(core::MachineType::blood_analyzer, 1);
 
     staff_.emplace_back(nextStaffId_++, core::StaffRole::Doctor);
     staff_.emplace_back(nextStaffId_++, core::StaffRole::Doctor);
@@ -177,21 +181,22 @@ TurnReport Simulation::resolveTurn(const TurnPlan& plan) {
         treatPatient(patientId, report, staffLoads);
     }
 
-    triageTreap_.clear();
+    triageHeap_.clear();
     for (const PatientCase& patientCase : waitingPatients_) {
         if (handledPatientIds.count(patientCase.patient.getid()) == 0) {
             int maximumSeverity = 1;
             for (const core::Injury& injury : patientCase.patient.getInjuries()) {
                 maximumSeverity = std::max(maximumSeverity, injury.getseverity());
             }
-            triageTreap_.insert({effectivePriority(patientCase), maximumSeverity,
-                                 patientCase.waitingTurns,
-                                 patientCase.patient.getid()});
+            triageHeap_.insert({effectivePriority(patientCase), maximumSeverity,
+                                patientCase.waitingTurns,
+                                patientCase.patient.getid(),
+                                ageUrgency(patientCase.patient)});
         }
     }
 
-    while (!triageTreap_.empty()) {
-        const int patientId = triageTreap_.popMostUrgent();
+    while (!triageHeap_.empty()) {
+        const int patientId = triageHeap_.popMostUrgent();
         handledPatientIds.insert(patientId);
         treatPatient(patientId, report, staffLoads);
     }
@@ -212,8 +217,8 @@ TurnReport Simulation::resolveTurn(const TurnPlan& plan) {
         for (const core::Injury& injury : patientIt->patient.getInjuries()) {
             maximumSeverity = std::max(maximumSeverity, injury.getseverity());
         }
-        patientIt->health = std::max(0, patientIt->health -
-                                            (8 + maximumSeverity * 4));
+            patientIt->health = std::max(0, patientIt->health -
+                                            (6 + maximumSeverity * 3));
         if (patientIt->health == 0) {
             report.lostPatientIds.push_back(patientIt->patient.getid());
             report.lostPatients.push_back(*patientIt);
@@ -512,7 +517,7 @@ bool Simulation::load(std::istream& input) {
     currentEvent_ = std::move(restoredCurrentEvent);
     secondShiftEventPatients_ = restoredSecondShiftPatients;
     currentArrivals_ = 0;
-    triageTreap_.clear();
+    triageHeap_.clear();
     return true;
 }
 
@@ -553,6 +558,40 @@ int Simulation::upgradeCost(int staffId) const {
     return member == nullptr || member->isAtLevelCap()
                ? 0
                : member->getLevel() * 180;
+}
+
+bool Simulation::upgradeMachine(core::MachineType machine) {
+    const int cost = machineUpgradeCost(machine);
+    if (cost == 0 || !resources_.spendfounds(cost)) {
+        return false;
+    }
+    resources_.addmachine(machine, 1);
+    return true;
+}
+
+int Simulation::machineUpgradeCost(core::MachineType machine) const {
+    if (machine == core::MachineType::Count) {
+        return 0;
+    }
+    const int level = resources_.getmachine(machine);
+    return level >= 3 ? 0 : (level + 1) * 350;
+}
+
+int Simulation::effectiveTreatmentEffort(const core::Patient& patient) const {
+    int effort = requiredTreatmentEffort(patient);
+    const TreatmentRequirements needs = getTreatmentRequirements(patient);
+    if (needs.needsXray) {
+        effort -= std::max(0, resources_.getmachine(core::MachineType::Xray) - 1);
+    }
+    if (needs.needsRespirator) {
+        effort -= std::max(
+            0, resources_.getmachine(core::MachineType::Respirator) - 1);
+    }
+    if (needs.needsBloodAnalyzer) {
+        effort -= std::max(
+            0, resources_.getmachine(core::MachineType::blood_analyzer) - 1);
+    }
+    return std::max(1, effort);
 }
 
 int Simulation::hireCost(core::StaffRole role, core::StaffGrade grade) const {
@@ -719,6 +758,10 @@ int Simulation::effectivePriority(const PatientCase& patientCase) const {
     return static_cast<int>(patientCase.getTriagePriority());
 }
 
+int Simulation::ageUrgency(const core::Patient& patient) {
+    return patient.getage() <= 12 || patient.getage() >= 65 ? 1 : 0;
+}
+
 bool Simulation::hasRequiredResources(const core::Patient& patient) const {
     const TreatmentRequirements needs = getTreatmentRequirements(patient);
     for (std::size_t index = 0; index < needs.supplies.size(); ++index) {
@@ -727,8 +770,12 @@ bool Simulation::hasRequiredResources(const core::Patient& patient) const {
             return false;
         }
     }
-    return !needs.needsXray ||
-           resources_.getmachine(core::MachineType::Xray) > 0;
+    return (!needs.needsXray ||
+            resources_.getmachine(core::MachineType::Xray) > 0) &&
+           (!needs.needsRespirator ||
+            resources_.getmachine(core::MachineType::Respirator) > 0) &&
+           (!needs.needsBloodAnalyzer ||
+            resources_.getmachine(core::MachineType::blood_analyzer) > 0);
 }
 
 bool Simulation::consumeRequiredResources(const core::Patient& patient) {
@@ -752,11 +799,11 @@ bool Simulation::treatPatient(int patientId, TurnReport& report,
         [patientId](const PatientCase& patientCase) {
             return patientCase.patient.getid() == patientId;
         });
-    if (patientIt == waitingPatients_.end() || !hasRequiredResources(patientIt->patient)) {
+    if (patientIt == waitingPatients_.end()) {
         return false;
     }
 
-    const int effort = requiredTreatmentEffort(patientIt->patient);
+    const int effort = effectiveTreatmentEffort(patientIt->patient);
     auto findAvailable = [this, &staffLoads, effort](core::StaffRole role) {
         core::StaffMember* best = nullptr;
         for (core::StaffMember& member : staff_) {
@@ -777,7 +824,9 @@ bool Simulation::treatPatient(int patientId, TurnReport& report,
 
     core::StaffMember* doctor = findAvailable(core::StaffRole::Doctor);
     core::StaffMember* nurse = findAvailable(core::StaffRole::Nurse);
-    if (doctor == nullptr || nurse == nullptr ||
+    const DoctorBehaviorTree doctorTree;
+    if (!doctorTree.shouldTreat(*patientIt, doctor != nullptr, nurse != nullptr,
+                                hasRequiredResources(patientIt->patient)) ||
         !consumeRequiredResources(patientIt->patient)) {
         return false;
     }

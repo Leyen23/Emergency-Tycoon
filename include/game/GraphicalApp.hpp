@@ -2,6 +2,9 @@
 
 #include "simulation/Simulation.hpp"
 
+#ifdef EM_TYCOON_WITH_AUDIO
+#include <SFML/Audio.hpp>
+#endif
 #include <SFML/Graphics.hpp>
 
 #include <cstdint>
@@ -9,6 +12,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <vector>
 
 class GraphicalApp {
 public:
@@ -38,6 +42,12 @@ private:
     void returnToMenu();
     void beginCurrentTurn();
     void resolveCurrentTurn();
+    void updateLiveSimulation(float deltaSeconds);
+    void startLiveSimulation();
+    void resolveLiveTurn();
+    void cycleLiveSpeed(int direction);
+    void drawLiveHospitalScene(float animationTime);
+    void startAmbientMusic();
     bool saveProgress() const;
     bool hasSavedGame() const;
 
@@ -47,9 +57,11 @@ private:
     void drawMainMenu();
     void drawSettings();
     void drawGame();
+    void drawHospitalScene(float animationTime);
     void drawHospitalBuilding(float x, float y);
     void drawDoctorSprite(float x, float y, int level = 1);
     void drawNurseSprite(float x, float y);
+    void drawPatientSprite(float x, float y, sf::Color color);
     void drawButton(float x, float y, float width, float height,
                     const std::string& label, bool enabled = true,
                     bool selected = false);
@@ -57,8 +69,12 @@ private:
                        sf::Color color, unsigned int scale = 1);
     void drawRect(float x, float y, float width, float height,
                   sf::Color color);
-    void movePatientSelection(int direction);
-    int selectedPatientId() const;
+    void cycleSupply(int direction);
+    void cycleMachine(int direction);
+    void cycleDoctorGrade(int direction);
+    void hireSelectedDoctor();
+    void upgradeSelectedMachine();
+    void queueSelectedSupply();
 
     static sf::Color triageColor(core::TriageColor color);
     static std::string eventLabel(simulation::EventType type);
@@ -66,18 +82,31 @@ private:
     std::uint32_t seed_;
     sf::RenderWindow window_;
     sf::View logicalView_;
+    sf::Clock animationClock_;
+#ifdef EM_TYCOON_WITH_AUDIO
+    sf::SoundBuffer ambientBuffer_;
+    std::unique_ptr<sf::Sound> ambientSound_;
+#endif
     Settings settings_;
     Screen screen_ = Screen::MainMenu;
     std::unique_ptr<simulation::Simulation> simulation_;
     std::optional<simulation::TurnPreview> preview_;
     std::optional<simulation::TurnReport> lastReport_;
+    std::optional<simulation::TurnReport> liveReport_;
+    std::vector<simulation::PatientCase> livePatients_;
     simulation::TurnPlan plan_;
     std::filesystem::path savePath_;
     std::filesystem::path settingsPath_;
     int menuSelection_ = 0;
     int settingsSelection_ = 0;
-    int selectedPatientIndex_ = 0;
-    int patientScroll_ = 0;
+    int selectedSupply_ = 0;
+    int selectedMachine_ = 0;
+    int selectedDoctorGrade_ = 0;
     bool gameFinished_ = false;
+    bool liveMode_ = false;
+    bool liveRunning_ = false;
+    bool livePaused_ = false;
+    int liveSpeedIndex_ = 1;
+    float liveElapsed_ = 0.f;
     std::string notice_;
 };

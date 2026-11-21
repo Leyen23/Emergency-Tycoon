@@ -85,8 +85,12 @@ void printStatus(const simulation::Simulation& simulation) {
                   << resources.getsupply(supply) << " (costo $"
                   << simulation::Simulation::supplyPrice(supply) << "/u)\n";
     }
-    std::cout << "Equipo rayos X: "
-              << resources.getmachine(core::MachineType::Xray) << '\n';
+    std::cout << "Equipos (nivel): rayos X "
+              << resources.getmachine(core::MachineType::Xray)
+              << " | respirador "
+              << resources.getmachine(core::MachineType::Respirator)
+              << " | analizador "
+              << resources.getmachine(core::MachineType::blood_analyzer) << '\n';
     std::cout << "Personal:\n";
     for (const core::StaffMember& member : simulation.getStaff()) {
         std::cout << "  #" << member.getId() << ' '
@@ -103,15 +107,12 @@ void printStatus(const simulation::Simulation& simulation) {
 
 void printHelp() {
     std::cout << "\nComandos de planificación:\n"
-              << "  t ID       poner paciente al principio de la cola manual\n"
-              << "  r ID       rechazar paciente (pierdes reputación)\n"
               << "  b TIPO N   comprar insumos (usa 'help' para los tipos)\n"
               << "             big, basic, bandage, burn, blood, antibiotic,\n"
               << "             painkiller, oxygen, alcohol\n"
-              << "  d ID       alternar si el empleado trabaja este turno\n"
-              << "  hire d|n [junior|senior|expert] contratar personal\n"
-              << "  up ID      mejorar al empleado (cuesta $180 x nivel)\n"
-              << "  go         resolver el turno y ver el informe\n"
+              << "  machine xray|respirator|analyzer mejorar equipo por dinero\n"
+              << "  hire d [junior|senior|expert] contratar un doctor\n"
+              << "  go         dejar que el equipo atienda y avanzar turno\n"
               << "  tutorial   volver a ver la explicación de mecánicas\n"
               << "  help       mostrar comandos; q salir\n";
 }
@@ -123,16 +124,17 @@ void printTutorial() {
               << "   Amarillo = prioridad 1, naranja = 2, rojo = 3; negro = fallecido.\n"
               << "   Los incidentes especiales ocurren cerca de 1 de cada 10 días y\n"
               << "   reparten pacientes extra entre los dos turnos.\n"
-              << "2. Puedes usar 't ID' para priorizar manualmente o dejar que el treap\n"
-              << "   ordene los demás por prioridad, gravedad, espera e ID. 'r ID'\n"
-              << "   rechaza al paciente y reduce la reputación.\n"
+              << "2. Los doctores atienden automáticamente usando un heap de triaje:\n"
+              << "   gravedad de lesiones, edad vulnerable y tiempo de espera. Un\n"
+              << "   árbol de comportamiento valida equipo, insumos y personal.\n"
               << "3. Cada lesión consume insumos y unidades de trabajo. Un médico y un\n"
-              << "   enfermero deben tener unidades disponibles para atender el caso.\n"
+              << "   enfermero de apoyo deben tener capacidad para atender el caso.\n"
               << "   Más nivel aporta más unidades; el esfuerzo aparece en cada paciente.\n"
-              << "4. El personal gana XP por trabajar y atender. 'd ID' alterna su turno:\n"
-              << "   trabajar aumenta cansancio; descansar lo reduce. Evita sobrecargarlo.\n"
-              << "   'hire d|n [junior|senior|expert]' contrata personal de distinto nivel.\n"
+              << "4. Contrata doctores junior, senior o expertos con 'hire d rango'.\n"
+              << "   Los turnos y la atención son automáticos; el personal descansa\n"
+              << "   según la simulación para controlar el cansancio.\n"
               << "5. 'b bandage 3' compra insumos; revisa precio y espacio del almacén.\n"
+              << "   'machine xray|respirator|analyzer' amplía el equipo del hospital.\n"
               << "   Las fracturas usan botiquín avanzado y rayos X (sangre si son\n"
               << "   graves); quemaduras usan kit y botiquín básico; cortes, venda y\n"
               << "   alcohol; fiebre, antibiótico y analgésico. Casos graves consumen\n"
@@ -189,7 +191,6 @@ void printReport(const simulation::TurnReport& report,
     if (!report.treatedPatientIds.empty()) {
         std::cout << "IDs atendidos: ";
         for (const int id : report.treatedPatientIds) std::cout << id << ' ';
-        std::cout << "(usa 't ID' para priorizar)";
         std::cout << '\n';
     }
     if (!report.rejectedPatientIds.empty()) {
@@ -269,37 +270,6 @@ void Game::run() {
                 resolve = true;
                 continue;
             }
-            if (command == "t" || command == "r") {
-                int patientId = 0;
-                if (!(commandLine >> patientId)) {
-                    std::cout << "Indica un ID de paciente.\n";
-                    continue;
-                }
-                const auto patientExists = std::find_if(
-                    preview.patients.begin(), preview.patients.end(),
-                    [patientId](const simulation::PatientCase& patientCase) {
-                        return patientCase.patient.getid() == patientId;
-                    });
-                if (patientExists == preview.patients.end()) {
-                    std::cout << "No hay un paciente en espera con ID "
-                              << patientId << ". Revisa los ID visibles en la lista.\n";
-                    continue;
-                }
-                auto& ids = command == "t" ? plan.treatmentOrder
-                                            : plan.rejectedPatientIds;
-                auto& oppositeIds = command == "t" ? plan.rejectedPatientIds
-                                                    : plan.treatmentOrder;
-                oppositeIds.erase(
-                    std::remove(oppositeIds.begin(), oppositeIds.end(), patientId),
-                    oppositeIds.end());
-                if (std::find(ids.begin(), ids.end(), patientId) == ids.end()) {
-                    ids.push_back(patientId);
-                }
-                std::cout << (command == "t" ? "Prioridad manual: ID paciente "
-                                              : "Rechazo manual: ID paciente ")
-                          << patientId << ".\n";
-                continue;
-            }
             if (command == "b") {
                 std::string supplyName;
                 int quantity = 0;
@@ -316,36 +286,14 @@ void Game::run() {
                           << "). Se cobrará al cerrar el turno.\n";
                 continue;
             }
-            if (command == "d") {
-                int staffId = 0;
-                if (!(commandLine >> staffId)) {
-                    std::cout << "Indica un ID de empleado.\n";
-                } else {
-                    const auto& staff = simulation_.getStaff();
-                    const auto found = std::find_if(
-                        staff.begin(), staff.end(), [staffId](const core::StaffMember& member) {
-                            return member.getId() == staffId;
-                        });
-                    if (found == staff.end() ||
-                        !simulation_.setStaffOnDuty(staffId, !found->isOnDuty())) {
-                        std::cout << "No existe ese empleado.\n";
-                    } else {
-                        std::cout << "Disponibilidad actualizada.\n";
-                        printStatus(simulation_);
-                    }
-                }
-                continue;
-            }
             if (command == "hire") {
                 std::string role;
                 std::string gradeName;
                 commandLine >> role >> gradeName;
-                if (role != "d" && role != "n") {
-                    std::cout << "Uso: hire d|n [junior|senior|expert].\n";
+                if (role != "d" && role != "doctor") {
+                    std::cout << "Uso: hire d [junior|senior|expert].\n";
                 } else {
-                    const core::StaffRole staffRole = role == "d"
-                                                          ? core::StaffRole::Doctor
-                                                          : core::StaffRole::Nurse;
+                    const core::StaffRole staffRole = core::StaffRole::Doctor;
                     core::StaffGrade grade = core::StaffGrade::Junior;
                     bool validGrade = true;
                     if (gradeName == "senior" || gradeName == "experienced") {
@@ -368,18 +316,26 @@ void Game::run() {
                 }
                 continue;
             }
-            if (command == "up") {
-                int staffId = 0;
-                if (!(commandLine >> staffId)) {
-                    std::cout << "Uso: up ID.\n";
+            if (command == "machine") {
+                std::string machineName;
+                commandLine >> machineName;
+                core::MachineType machine = core::MachineType::Xray;
+                if (machineName == "xray") {
+                    machine = core::MachineType::Xray;
+                } else if (machineName == "respirator") {
+                    machine = core::MachineType::Respirator;
+                } else if (machineName == "analyzer") {
+                    machine = core::MachineType::blood_analyzer;
                 } else {
-                    const int cost = simulation_.upgradeCost(staffId);
-                    if (cost == 0 || !simulation_.upgradeStaff(staffId)) {
-                        std::cout << "No se pudo mejorar: revisa el ID, el nivel máximo y los fondos.\n";
-                    } else {
-                        std::cout << "Mejora realizada por $" << cost << ".\n";
-                        printStatus(simulation_);
-                    }
+                    std::cout << "Uso: machine xray|respirator|analyzer.\n";
+                    continue;
+                }
+                const int cost = simulation_.machineUpgradeCost(machine);
+                if (cost == 0 || !simulation_.upgradeMachine(machine)) {
+                    std::cout << "No se pudo mejorar el equipo: revisa fondos y nivel.\n";
+                } else {
+                    std::cout << "Equipo mejorado por $" << cost << ".\n";
+                    printStatus(simulation_);
                 }
                 continue;
             }

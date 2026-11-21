@@ -1,8 +1,9 @@
 #include "core/Hash.hpp"
 #include "core/Patient.hpp"
 #include "core/Resources.hpp"
+#include "simulation/DoctorBehaviorTree.hpp"
 #include "simulation/Simulation.hpp"
-#include "simulation/TriageTreap.hpp"
+#include "simulation/TriageHeap.hpp"
 
 #include <algorithm>
 #include <array>
@@ -403,8 +404,9 @@ void testTreatmentRecipesCoverEveryInjuryType() {
     const auto burn = requirementsFor(core::Burn, 3);
     require(quantity(burn, core::SupplyType::burn_kit) == 1 &&
                 quantity(burn, core::SupplyType::Medicalkit_little) == 1 &&
-                quantity(burn, core::SupplyType::oxygen) == 1,
-            "quemadura grave debe exigir kit, botiquín básico y oxígeno");
+                quantity(burn, core::SupplyType::oxygen) == 1 &&
+                burn.needsRespirator,
+            "quemadura grave exige kit, botiquín, oxígeno y respirador");
 
     const auto cut = requirementsFor(core::Cut, 2);
     require(quantity(cut, core::SupplyType::Bandage) == 1 &&
@@ -415,8 +417,9 @@ void testTreatmentRecipesCoverEveryInjuryType() {
     const auto fever = requirementsFor(core::Fever, 3);
     require(quantity(fever, core::SupplyType::Antibiotic) == 1 &&
                 quantity(fever, core::SupplyType::Paracetamol) == 1 &&
-                quantity(fever, core::SupplyType::oxygen) == 1,
-            "fiebre grave debe exigir antibiótico, analgésico y oxígeno");
+                quantity(fever, core::SupplyType::oxygen) == 1 &&
+                fever.needsBloodAnalyzer,
+            "fiebre grave exige medicación, oxígeno y analizador de sangre");
 }
 
 void testMixedTreatmentRecipesAggregateWithoutOverwriting() {
@@ -795,43 +798,22 @@ void testComplexCasesRequireMoreTreatmentEffort() {
             "los casos con varias lesiones deben ser más costosos de atender");
 }
 
-void testTriageTreapOrdersByPrioritySeverityAndWait() {
-    simulation::TriageTreap triage(2026);
-    require(triage.insert({1, 1, 5, 9}), "debe insertar el caso de prioridad baja");
-    require(triage.insert({3, 2, 0, 4}), "debe insertar el caso de gravedad media");
-    require(triage.insert({3, 3, 1, 3}), "debe insertar el caso grave");
-    require(triage.insert({3, 3, 3, 2}), "debe insertar el caso grave con más espera");
-    require(triage.insert({3, 3, 3, 1}), "debe insertar el caso grave de menor ID");
-    require(!triage.insert({3, 3, 3, 1}), "no debe duplicar pacientes en la cola");
-
-    require(triage.size() == 5, "el treap debe conservar el tamaño correcto");
-    require(triage.popMostUrgent() == 1,
-            "la mayor espera y menor ID desempatan dentro de la gravedad máxima");
-    require(triage.popMostUrgent() == 2,
-            "entre casos graves debe seguir el de mayor espera");
-    require(triage.popMostUrgent() == 3,
-            "el siguiente caso debe mantener prioridad por gravedad");
-    require(triage.popMostUrgent() == 4,
-            "un caso de prioridad máxima debe superar uno medio");
-    require(triage.popMostUrgent() == 9,
-            "el caso de prioridad baja debe quedar al final");
-    require(triage.empty(), "el treap debe quedar vacío tras extraer sus elementos");
-}
-
-void testTriageTreapMatchesReferenceOrderingAtScale() {
-    simulation::TriageTreap triage(991);
+void testTriageHeapMatchesReferenceOrderingAtScale() {
+    simulation::TriageHeap triage;
     std::mt19937 random(773);
     std::uniform_int_distribution<int> priorityDistribution(1, 3);
     std::uniform_int_distribution<int> severityDistribution(1, 3);
     std::uniform_int_distribution<int> waitDistribution(0, 20);
+    std::uniform_int_distribution<int> ageUrgencyDistribution(0, 1);
     std::vector<simulation::TriageKey> expected;
     expected.reserve(1500);
 
     for (int patientId = 1; patientId <= 1500; ++patientId) {
         simulation::TriageKey key{priorityDistribution(random),
                                   severityDistribution(random),
-                                  waitDistribution(random), patientId};
-        require(triage.insert(key), "el treap debe aceptar cada ID único");
+                                  waitDistribution(random), patientId,
+                                  ageUrgencyDistribution(random)};
+        require(triage.insert(key), "el heap debe aceptar cada ID único");
         expected.push_back(key);
     }
     std::sort(expected.begin(), expected.end(),
@@ -839,31 +821,33 @@ void testTriageTreapMatchesReferenceOrderingAtScale() {
                  const simulation::TriageKey& rhs) {
                   if (lhs.priority != rhs.priority)
                       return lhs.priority > rhs.priority;
-                  if (lhs.severity != rhs.severity)
-                      return lhs.severity > rhs.severity;
-                  if (lhs.waitingTurns != rhs.waitingTurns)
+                   if (lhs.severity != rhs.severity)
+                       return lhs.severity > rhs.severity;
+                   if (lhs.ageUrgency != rhs.ageUrgency)
+                       return lhs.ageUrgency > rhs.ageUrgency;
+                   if (lhs.waitingTurns != rhs.waitingTurns)
                       return lhs.waitingTurns > rhs.waitingTurns;
                   return lhs.patientId < rhs.patientId;
               });
 
     for (const simulation::TriageKey& key : expected) {
-        require(!triage.empty(), "el treap no debe perder pacientes durante el drenaje");
+        require(!triage.empty(), "el heap no debe perder pacientes durante el drenaje");
         require(triage.popMostUrgent() == key.patientId,
-                "el orden del treap debe coincidir con el comparador de referencia");
+                "el orden del heap debe coincidir con el comparador de referencia");
     }
     require(triage.empty() && triage.size() == 0,
-            "el drenaje completo debe dejar el treap vacío");
+            "el drenaje completo debe dejar el heap vacío");
     bool emptyPopThrew = false;
     try {
         triage.popMostUrgent();
     } catch (const std::out_of_range&) {
         emptyPopThrew = true;
     }
-    require(emptyPopThrew, "extraer de un treap vacío debe producir error controlado");
+    require(emptyPopThrew, "extraer de un heap vacío debe producir error controlado");
 
     triage.insert({2, 2, 0, 2000});
     triage.clear();
-    require(triage.empty(), "clear debe eliminar nodos y resetear el tamaño");
+    require(triage.empty(), "clear debe vaciar y resetear el tamaño");
 }
 
 void testTriageColorsMatchPriorityAndDeath() {
@@ -890,6 +874,65 @@ void testTriageColorsMatchPriorityAndDeath() {
     patientCase.waitingTurns = 4;
     require(patientCase.getTriageColor() == core::TriageColor::Red,
             "la prioridad debe seguir escalando si el paciente espera");
+}
+
+void testTriageHeapUsesInjuryAgeAndWait() {
+    simulation::TriageHeap heap;
+    require(heap.insert({3, 3, 3, 1, 0}), "debe insertar caso grave adulto");
+    require(heap.insert({3, 3, 0, 2, 1}), "debe insertar caso grave vulnerable");
+    require(heap.insert({3, 3, 5, 3, 0}), "debe insertar caso grave con espera");
+    require(heap.insert({3, 2, 10, 4, 1}), "debe insertar lesión menos grave");
+    require(heap.insert({2, 3, 10, 5, 1}), "debe insertar prioridad inferior");
+    require(!heap.insert({3, 3, 0, 2, 1}), "no debe duplicar el ID del paciente");
+
+    require(heap.popMostUrgent() == 2,
+            "entre lesiones iguales la edad vulnerable prevalece sobre la espera");
+    require(heap.popMostUrgent() == 3,
+            "la espera desempatan pacientes con la misma urgencia y edad");
+    require(heap.popMostUrgent() == 1,
+            "las lesiones más graves preceden a las menos graves");
+    require(heap.popMostUrgent() == 4,
+            "la gravedad de lesión precede a la prioridad inferior");
+    require(heap.popMostUrgent() == 5,
+            "la prioridad de triaje permanece como criterio principal");
+    require(heap.empty(), "el heap debe vaciarse al atender todos los casos");
+}
+
+void testDoctorBehaviorTreeAndMachineUpgrades() {
+    core::Patient patient(801, "Caso", core::Priority::Medium,
+                         core::Personality::Neutral, core::Gender::Other, 42);
+    simulation::PatientCase patientCase{patient, 0, 100, false};
+    const simulation::DoctorBehaviorTree behavior;
+    require(behavior.shouldTreat(patientCase, true, true, true),
+            "el árbol deja pasar un caso con personal e insumos disponibles");
+    require(!behavior.shouldTreat(patientCase, false, true, true),
+            "el árbol espera si no hay doctor disponible");
+    require(!behavior.shouldTreat(patientCase, true, false, true),
+            "el árbol espera si no hay apoyo de enfermería");
+    require(!behavior.shouldTreat(patientCase, true, true, false),
+            "el árbol espera si faltan insumos o equipo");
+    patientCase.health = 0;
+    require(!behavior.shouldTreat(patientCase, true, true, true),
+            "el árbol no intenta atender a un paciente fallecido");
+
+    simulation::Simulation hospital(414);
+    core::Patient fracture(802, "Fractura", core::Priority::High,
+                           core::Personality::Neutral, core::Gender::Other, 34);
+    fracture.addInjury(core::Injury(core::Fracture, 3));
+    require(hospital.machineUpgradeCost(core::MachineType::Xray) == 700,
+            "la primera mejora de rayos X debe escalar desde el equipo inicial");
+    require(hospital.effectiveTreatmentEffort(fracture) == 3,
+            "el equipo inicial establece el esfuerzo base de una fractura");
+    require(hospital.upgradeMachine(core::MachineType::Xray),
+            "debe poder comprarse una mejora con fondos suficientes");
+    require(hospital.getResources().getmachine(core::MachineType::Xray) == 2,
+            "la compra debe aumentar el nivel del equipo");
+    require(hospital.effectiveTreatmentEffort(fracture) == 2,
+            "mejorar rayos X reduce el esfuerzo de atender fracturas");
+    require(hospital.machineUpgradeCost(core::MachineType::Xray) == 1050,
+            "la siguiente mejora debe costar más que la anterior");
+    require(!hospital.upgradeMachine(core::MachineType::Xray),
+            "no debe permitir mejoras sin fondos suficientes");
 }
 
 } // namespace
@@ -925,8 +968,9 @@ int main() {
         {"Guardado y continuación conservan la partida", testSaveLoadPreservesTheSessionAndRandomSequence},
         {"Contratar personal experimentado aumenta unidades", testHiringExperiencedStaffImprovesCapacity},
         {"Casos complejos requieren más esfuerzo", testComplexCasesRequireMoreTreatmentEffort},
-        {"Treap prioriza gravedad, espera y desempates", testTriageTreapOrdersByPrioritySeverityAndWait},
-        {"Treap coincide con orden de referencia en 1500 casos", testTriageTreapMatchesReferenceOrderingAtScale},
+        {"Heap coincide con orden de referencia en 1500 casos", testTriageHeapMatchesReferenceOrderingAtScale},
+        {"Heap de triaje prioriza lesión, edad y espera", testTriageHeapUsesInjuryAgeAndWait},
+        {"Árbol de conducta y mejoras de equipo", testDoctorBehaviorTreeAndMachineUpgrades},
         {"Colores de triaje y fallecimiento", testTriageColorsMatchPriorityAndDeath},
     };
 

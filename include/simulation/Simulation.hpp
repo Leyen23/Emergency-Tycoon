@@ -3,8 +3,8 @@
 #include "core/GeneratorPatient.hpp"
 #include "core/Resources.hpp"
 #include "core/Staff.hpp"
+#include "simulation/TriageHeap.hpp"
 #include "simulation/Event.hpp"
-#include "simulation/TriageTreap.hpp"
 
 #include <array>
 #include <cstdint>
@@ -21,6 +21,8 @@ int requiredTreatmentEffort(const core::Patient& patient);
 struct TreatmentRequirements {
     std::array<int, static_cast<std::size_t>(core::SupplyType::Count)> supplies{};
     bool needsXray = false;
+    bool needsRespirator = false;
+    bool needsBloodAnalyzer = false;
 };
 
 TreatmentRequirements getTreatmentRequirements(const core::Patient& patient);
@@ -105,6 +107,9 @@ public:
     bool upgradeStaff(int staffId);
     bool setStaffOnDuty(int staffId, bool onDuty);
     int upgradeCost(int staffId) const;
+    bool upgradeMachine(core::MachineType machine);
+    int machineUpgradeCost(core::MachineType machine) const;
+    int effectiveTreatmentEffort(const core::Patient& patient) const;
     int hireCost(core::StaffRole role,
                  core::StaffGrade grade = core::StaffGrade::Junior) const;
 
@@ -128,6 +133,7 @@ private:
     Event generateEvent();
     void addArrivals(const Event& event, int& newArrivalCount);
     int effectivePriority(const PatientCase& patientCase) const;
+    static int ageUrgency(const core::Patient& patient);
     bool hasRequiredResources(const core::Patient& patient) const;
     bool consumeRequiredResources(const core::Patient& patient);
     bool treatPatient(int patientId, TurnReport& report,
@@ -137,7 +143,7 @@ private:
     const core::StaffMember* findStaff(int staffId) const;
 
     std::mt19937 rng_;
-    TriageTreap triageTreap_;
+    TriageHeap triageHeap_;
     core::PatientGenerator patientGenerator_;
     core::Resources resources_;
     std::vector<core::StaffMember> staff_;

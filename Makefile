@@ -11,7 +11,12 @@ ifeq ($(WITH_SFML),1)
 BUILD_FLAVOR := sfml
 GAME_SRCS := $(wildcard src/game/*.cpp)
 CXXFLAGS += -DEM_TYCOON_WITH_SFML=1 -I$(SFML_ROOT)/include
-SFML_LIBS := -L$(SFML_ROOT)/lib/$(MULTIARCH) -Wl,--disable-new-dtags -Wl,-rpath,$(SFML_ROOT)/lib/$(MULTIARCH) -lsfml-graphics -lsfml-window -lsfml-system
+SFML_AUDIO_SHARED := $(wildcard $(SFML_ROOT)/lib/$(MULTIARCH)/libsfml-audio.so.3.0)
+ifneq ($(SFML_AUDIO_SHARED),)
+CXXFLAGS += -DEM_TYCOON_WITH_AUDIO=1
+SFML_AUDIO_LIB := -lsfml-audio
+endif
+SFML_LIBS := -L$(SFML_ROOT)/lib/$(MULTIARCH) -Wl,--disable-new-dtags -Wl,-rpath,$(SFML_ROOT)/lib/$(MULTIARCH) -lsfml-graphics -lsfml-window $(SFML_AUDIO_LIB) -lsfml-system
 else
 BUILD_FLAVOR := terminal
 GAME_SRCS := $(filter-out src/game/GraphicalApp.cpp,$(wildcard src/game/*.cpp))
