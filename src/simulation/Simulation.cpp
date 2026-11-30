@@ -227,8 +227,8 @@ TurnReport Simulation::resolveTurn(const TurnPlan& plan) {
         for (const core::Injury& injury : patientIt->patient.getInjuries()) {
             maximumSeverity = std::max(maximumSeverity, injury.getseverity());
         }
-            patientIt->health = std::max(0, patientIt->health -
-                                            (6 + maximumSeverity * 3));
+        patientIt->health = std::max(0, patientIt->health -
+                                        (6 + maximumSeverity * 3));
         if (patientIt->health == 0) {
             report.lostPatientIds.push_back(patientIt->patient.getid());
             report.lostPatients.push_back(*patientIt);
@@ -852,8 +852,12 @@ bool Simulation::treatPatient(int patientId, TurnReport& report,
     core::StaffMember* doctor = findAvailable(core::StaffRole::Doctor);
     core::StaffMember* nurse = findAvailable(core::StaffRole::Nurse);
     const DoctorBehaviorTree doctorTree;
-    if (!doctorTree.shouldTreat(*patientIt, doctor != nullptr, nurse != nullptr,
-                                hasRequiredResources(patientIt->patient)) ||
+    const DoctorAssessment assessment =
+        doctorTree.assess(*patientIt, doctor != nullptr, nurse != nullptr,
+                          hasRequiredResources(patientIt->patient));
+    report.doctorThoughts.push_back(
+        {patientId, assessment.thought, assessment.urgencyScore});
+    if (!assessment.canTreat ||
         !consumeRequiredResources(patientIt->patient)) {
         return false;
     }

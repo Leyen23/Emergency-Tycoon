@@ -16,10 +16,12 @@ namespace {
 
 constexpr float canvasWidth = 320.f;
 constexpr float canvasHeight = 180.f;
+constexpr float patientIntakeDuration = 9.5f;
+constexpr float treatmentAnimationDuration = 8.5f;
 constexpr std::array<float, 3> liveSpeeds = {0.5f, 1.f, 2.f};
-constexpr std::array<unsigned int, 3> windowScales = {3, 4, 5};
-constexpr std::array<std::string_view, 3> windowLabels = {
-    "960 X 540", "1280 X 720", "1600 X 900"};
+constexpr std::array<unsigned int, 4> windowScales = {3, 4, 5, 6};
+constexpr std::array<std::string_view, 4> windowLabels = {
+    "960 X 540", "1280 X 720", "1600 X 900", "1920 X 1080"};
 constexpr std::array<core::SupplyType, 9> supplyTypes = {
     core::SupplyType::Medicankit_Big, core::SupplyType::Medicalkit_little,
     core::SupplyType::Bandage, core::SupplyType::burn_kit,
@@ -39,6 +41,12 @@ constexpr std::array<core::StaffGrade, 3> doctorGrades = {
     core::StaffGrade::Expert};
 constexpr std::array<std::string_view, 3> doctorGradeLabels = {
     "CONTRATAR MEDICO JR", "CONTRATAR MEDICO SR", "CONTRATAR MEDICO EXP"};
+constexpr std::array<std::string_view, 8> doctorNames = {
+    "LUCIA VEGA", "MATEO RUIZ", "ANA SOLIS", "DIEGO CRUZ",
+    "ELENA MORA", "NOAH REYES", "MARTA LEON", "IVAN TORRES"};
+constexpr std::array<std::string_view, 8> nurseNames = {
+    "SARA VEGA", "PABLO LUNA", "IRENE RIOS", "MARIO SOLIS",
+    "INES CRUZ", "RAUL MORA", "ALMA REYES", "GAEL TORRES"};
 
 const sf::Color navy(8, 19, 34);
 const sf::Color navyLight(15, 36, 58);
@@ -53,6 +61,18 @@ const sf::Color doctorBlue(47, 117, 218);
 const sf::Color doctorLevelBlue(20, 61, 142);
 const sf::Color nurseSkyBlue(93, 194, 244);
 const sf::Color skin(238, 183, 137);
+
+std::string staffDisplayName(const core::StaffMember& member) {
+    const std::size_t index =
+        static_cast<std::size_t>(std::max(0, member.getId() - 1)) %
+        doctorNames.size();
+    const std::string prefix =
+        member.getRole() == core::StaffRole::Doctor ? "DR. " : "ENF. ";
+    const std::string_view name =
+        member.getRole() == core::StaffRole::Doctor ? doctorNames[index]
+                                                    : nurseNames[index];
+    return prefix + std::string(name);
+}
 
 std::array<std::uint8_t, 7> glyph(char character) {
     switch (static_cast<char>(std::toupper(static_cast<unsigned char>(character)))) {
@@ -172,7 +192,7 @@ void GraphicalApp::loadSettings() {
     if (input) {
         int resolution = 0;
         bool fullscreen = false;
-        if (input >> resolution >> fullscreen && resolution >= 0 && resolution < 3) {
+        if (input >> resolution >> fullscreen && resolution >= 0 && resolution < 4) {
             settings_.resolutionIndex = resolution;
             settings_.fullscreen = fullscreen;
         }
@@ -224,10 +244,10 @@ void GraphicalApp::applyWindowSettings() {
         const sf::Vector2u desktopSize = sf::VideoMode::getDesktopMode().size;
         const sf::Vector2u windowSize = window_.getSize();
         window_.setPosition({
-            (static_cast<int>(desktopSize.x) -
-             static_cast<int>(windowSize.x)) / 2,
-            (static_cast<int>(desktopSize.y) -
-             static_cast<int>(windowSize.y)) / 2});
+            std::max(0, (static_cast<int>(desktopSize.x) -
+                         static_cast<int>(windowSize.x)) / 2),
+            std::max(0, (static_cast<int>(desktopSize.y) -
+                         static_cast<int>(windowSize.y)) / 2)});
     }
     window_.setView(logicalView_);
     window_.setFramerateLimit(60);
@@ -240,7 +260,9 @@ void GraphicalApp::handleEvent(const sf::Event& event) {
     }
     if (const auto* key = event.getIf<sf::Event::KeyPressed>()) {
         if (key->code == sf::Keyboard::Key::Escape) {
-            if (screen_ == Screen::Game) returnToMenu();
+            if (screen_ == Screen::Game && showingTeamPanel_) {
+                showingTeamPanel_ = false;
+            } else if (screen_ == Screen::Game) returnToMenu();
             else if (screen_ == Screen::Settings ||
                      screen_ == Screen::Statistics) {
                 screen_ = Screen::MainMenu;
@@ -273,7 +295,7 @@ void GraphicalApp::handleEvent(const sf::Event& event) {
                 if (settingsSelection_ == 0) {
                     const int direction = key->code == sf::Keyboard::Key::Left ? -1 : 1;
                     settings_.resolutionIndex =
-                        (settings_.resolutionIndex + direction + 3) % 3;
+                        (settings_.resolutionIndex + direction + 4) % 4;
                     saveSettings();
                     applyWindowSettings();
                 }
@@ -290,7 +312,19 @@ void GraphicalApp::handleEvent(const sf::Event& event) {
                 }
             }
         } else if (screen_ == Screen::Game) {
-            if (liveRunning_ && (key->code == sf::Keyboard::Key::Space ||
+            if (liveRunning_ && showingTeamPanel_) {
+                if (key->code == sf::Keyboard::Key::Enter ||
+                    key->code == sf::Keyboard::Key::Space) {
+                    showingTeamPanel_ = false;
+                } else if (key->code == sf::Keyboard::Key::Left) {
+                    teamPage_ = std::max(0, teamPage_ - 1);
+                } else if (key->code == sf::Keyboard::Key::Right) {
+                    const int pageCount = static_cast<int>(
+                        (simulation_->getStaff().size() + 4) / 5);
+                    teamPage_ = std::min(std::max(0, pageCount - 1),
+                                         teamPage_ + 1);
+                }
+            } else if (liveRunning_ && (key->code == sf::Keyboard::Key::Space ||
                                  key->code == sf::Keyboard::Key::Enter)) {
                 if (showingDaySummary_) continueAfterDaySummary();
                 else livePaused_ = !livePaused_;
@@ -347,7 +381,7 @@ void GraphicalApp::handleClick(sf::Vector2f position) {
         if (contains(x, y, 88, 75, 24, 12) || contains(x, y, 214, 75, 24, 12)) {
             const int direction = x < 150 ? -1 : 1;
             settings_.resolutionIndex =
-                (settings_.resolutionIndex + direction + 3) % 3;
+                (settings_.resolutionIndex + direction + 4) % 4;
             settingsSelection_ = 0;
             saveSettings();
             applyWindowSettings();
@@ -367,6 +401,40 @@ void GraphicalApp::handleClick(sf::Vector2f position) {
         return;
     }
     if (liveRunning_) {
+        if (showingTeamPanel_) {
+            if (contains(x, y, 223, 32, 43, 14)) {
+                cycleLiveSpeed(1);
+            } else if (contains(x, y, 273, 32, 39, 14) ||
+                       contains(x, y, 236, 149, 73, 12)) {
+                showingTeamPanel_ = false;
+            } else if (contains(x, y, 10, 149, 68, 12)) {
+                teamPage_ = std::max(0, teamPage_ - 1);
+            } else if (contains(x, y, 115, 149, 68, 12)) {
+                const int pageCount = static_cast<int>(
+                    (simulation_->getStaff().size() + 4) / 5);
+                teamPage_ = std::min(std::max(0, pageCount - 1),
+                                     teamPage_ + 1);
+            } else {
+                const std::size_t first =
+                    static_cast<std::size_t>(teamPage_) * 5;
+                for (std::size_t row = 0; row < 5; ++row) {
+                    const std::size_t staffIndex = first + row;
+                    if (staffIndex >= simulation_->getStaff().size()) break;
+                    const float rowY = 68.f + static_cast<float>(row) * 16.f;
+                    if (contains(x, y, 218, rowY, 44, 13)) {
+                        selectedStaffIndex_ = staffIndex;
+                        toggleSelectedStaffDuty();
+                        break;
+                    }
+                    if (contains(x, y, 267, rowY, 42, 13)) {
+                        selectedStaffIndex_ = staffIndex;
+                        upgradeSelectedStaff();
+                        break;
+                    }
+                }
+            }
+            return;
+        }
         if (contains(x, y, 223, 32, 43, 14)) {
             cycleLiveSpeed(1);
         } else if (contains(x, y, 273, 32, 39, 14)) {
@@ -376,9 +444,11 @@ void GraphicalApp::handleClick(sf::Vector2f position) {
             if (gameFinished_ && contains(x, y, 102, 136, 116, 12)) {
                 continueAfterDaySummary();
             } else if (contains(x, y, 8, 108, 11, 11)) cycleStaff(-1);
-            else if (contains(x, y, 21, 108, 180, 11)) cycleStaff(1);
-            else if (contains(x, y, 204, 108, 11, 11)) cycleStaff(1);
-            else if (contains(x, y, 224, 108, 88, 11)) upgradeSelectedStaff();
+            else if (contains(x, y, 21, 108, 145, 11)) cycleStaff(1);
+            else if (contains(x, y, 167, 108, 11, 11)) cycleStaff(1);
+            else if (contains(x, y, 180, 108, 68, 11)) upgradeSelectedStaff();
+            else if (contains(x, y, 252, 108, 60, 11))
+                toggleSelectedStaffDuty();
             else if (contains(x, y, 8, 121, 11, 11)) cycleDoctorGrade(-1);
             else if (contains(x, y, 21, 121, 180, 11)) hireSelectedDoctor();
             else if (contains(x, y, 204, 121, 11, 11)) cycleDoctorGrade(1);
@@ -391,6 +461,10 @@ void GraphicalApp::handleClick(sf::Vector2f position) {
             else if (contains(x, y, 21, 147, 187, 11)) cycleSupply(1);
             else if (contains(x, y, 211, 147, 11, 11)) cycleSupply(1);
             else if (contains(x, y, 228, 147, 84, 11)) buySelectedSupply();
+            else if (contains(x, y, 239, 163, 73, 13)) {
+                showingTeamPanel_ = true;
+                teamPage_ = 0;
+            }
         }
         return;
     }
@@ -449,6 +523,8 @@ void GraphicalApp::startNewGame() {
     dailyLostCases_.clear();
     liveElapsed_ = 0.f;
     showingDaySummary_ = false;
+    showingTeamPanel_ = false;
+    teamPage_ = 0;
     daySummaryElapsed_ = 0.f;
     summaryDay_ = 0;
     dailyArrivals_ = 0;
@@ -483,6 +559,7 @@ void GraphicalApp::continueGame() {
     liveRunning_ = false;
     livePaused_ = false;
     showingDaySummary_ = false;
+    showingTeamPanel_ = false;
     screen_ = Screen::Game;
 }
 
@@ -492,6 +569,7 @@ void GraphicalApp::returnToMenu() {
     liveRunning_ = false;
     livePaused_ = false;
     showingDaySummary_ = false;
+    showingTeamPanel_ = false;
     notice_ = simulation_ && !gameFinished_
                   ? "PARTIDA EN PAUSA - CONTINUAR PARA RETOMAR"
                   : std::string{};
@@ -503,6 +581,10 @@ void GraphicalApp::beginCurrentTurn() {
     }
     preview_ = simulation_->beginTurn();
     plan_ = {};
+    liveArrivalStartIndex_ =
+        preview_->patients.size() -
+        std::min(preview_->patients.size(),
+                 static_cast<std::size_t>(preview_->newArrivals));
 }
 
 void GraphicalApp::resolveCurrentTurn() {
@@ -699,6 +781,67 @@ void GraphicalApp::drawStatistics() {
     drawPixelText("ESC: VOLVER", 117, 173, pale);
 }
 
+void GraphicalApp::drawTeamManagement() {
+    const auto& staff = simulation_->getStaff();
+    constexpr std::size_t membersPerPage = 5;
+    const int pageCount = static_cast<int>(
+        (staff.size() + membersPerPage - 1) / membersPerPage);
+    teamPage_ = std::clamp(teamPage_, 0, std::max(0, pageCount - 1));
+
+    drawRect(12, 50, 296, 112, sf::Color(4, 10, 18));
+    drawRect(10, 48, 296, 112, sf::Color(18, 39, 59));
+    drawRect(10, 48, 296, 1, sf::Color(118, 210, 223));
+    drawPixelText("EQUIPO PARA EL PROXIMO DIA", 55, 52, white);
+    drawPixelText("NOMBRE / RANGO / EXPERIENCIA / FATIGA", 17, 62, pale);
+
+    const std::size_t first = static_cast<std::size_t>(teamPage_) *
+                              membersPerPage;
+    for (std::size_t row = 0; row < membersPerPage; ++row) {
+        const std::size_t index = first + row;
+        if (index >= staff.size()) break;
+        const core::StaffMember& member = staff[index];
+        const float y = 69.f + static_cast<float>(row) * 16.f;
+        drawRect(15, y - 2, 294, 16,
+                 row % 2 == 0 ? sf::Color(23, 49, 70)
+                              : sf::Color(20, 44, 63));
+
+        const char* grade = member.getGrade() == core::StaffGrade::Junior
+                                ? "JR"
+                            : member.getGrade() == core::StaffGrade::Experienced
+                                ? "SR"
+                                : "EXP";
+        drawPixelText(staffDisplayName(member) + " " + grade + " NIV " +
+                          std::to_string(member.getLevel()) + "/" +
+                          std::to_string(member.getMaximumLevel()),
+                      18, y, white);
+        const int xpTarget = member.getExperienceToNextLevel();
+        drawPixelText("XP " + std::to_string(member.getExperience()) + "/" +
+                          std::to_string(xpTarget) + " FATIGA " +
+                          std::to_string(member.getFatigue()) + "%",
+                      18, y + 8,
+                      member.getFatigue() >= 70 ? sf::Color(255, 174, 119)
+                                                : pale);
+        const int upgradeCost = simulation_->upgradeCost(member.getId());
+        drawButton(218, y - 1, 44, 13,
+                   member.isOnDuty() ? "OFF" : "ON", true, false);
+        drawButton(267, y - 1, 42, 13,
+                   upgradeCost > 0 ? "$" + std::to_string(upgradeCost)
+                                   : "MAX",
+                   upgradeCost > 0 && simulation_->getFunds() >= upgradeCost,
+                   false);
+    }
+
+    drawButton(10, 149, 68, 12, "ANTERIOR", teamPage_ > 0, teamPage_ > 0);
+    drawPixelText(std::to_string(teamPage_ + 1) + "/" +
+                      std::to_string(std::max(1, pageCount)),
+                  90, 151, pale);
+    drawButton(115, 149, 68, 12, "SIGUIENTE",
+               teamPage_ + 1 < pageCount, teamPage_ + 1 < pageCount);
+    drawButton(236, 149, 73, 12, "FACTURA", true, true);
+    drawPixelText("OFF: DESCANSA PROXIMO TURNO  ESC: FACTURA",
+                  40, 173, pale);
+}
+
 void GraphicalApp::drawGame() {
     if (!simulation_) return;
     const int day = preview_ ? preview_->day
@@ -764,25 +907,50 @@ void GraphicalApp::drawGame() {
                                                                 : "2X";
         drawButton(223, 32, 43, 14, speedLabel, true, true);
         drawButton(273, 32, 39, 14,
-                   showingDaySummary_ || livePaused_ ? "SEGUIR" : "PAUSA",
+                   showingTeamPanel_ ? "VOLVER"
+                   : showingDaySummary_ || livePaused_ ? "SEGUIR"
+                                                       : "PAUSA",
                    true, livePaused_);
         if (showingDaySummary_) {
-            drawRect(10, 51, 300, 52, sf::Color(12, 24, 38));
-            drawRect(10, 51, 300, 1, sf::Color(118, 210, 223));
-            drawPixelText("RESUMEN DIA " + std::to_string(summaryDay_),
-                          16, 54, white);
-            drawPixelText("LLEGARON " + std::to_string(dailyArrivals_) +
-                              " ATENDIDOS " + std::to_string(dailyTreated_),
-                          16, 65, sf::Color(141, 213, 255));
-            drawPixelText("RECHAZADOS " + std::to_string(dailyRejected_) +
-                              " ESPERA " + std::to_string(dailyWaiting_),
-                          16, 75, sf::Color(255, 200, 115));
-            drawPixelText("MORGUE " + std::to_string(dailyLost_) +
-                              " INGRESOS $" +
-                              std::to_string(static_cast<int>(dailyIncome_)) +
-                              " GASTOS $" +
-                              std::to_string(static_cast<int>(dailyExpenses_)),
-                          16, 85, sf::Color(255, 142, 164));
+            if (showingTeamPanel_) {
+                drawTeamManagement();
+                return;
+            }
+            const sf::Color ink(44, 49, 52);
+            drawRect(13, 54, 300, 52, sf::Color(4, 10, 18));
+            drawRect(10, 51, 300, 52, sf::Color(236, 229, 204));
+            drawRect(10, 51, 300, 1, sf::Color(255, 249, 224));
+            drawRect(10, 102, 300, 1, sf::Color(179, 169, 145));
+            drawPixelText("FACTURA DEL HOSPITAL  DIA " +
+                              std::to_string(summaryDay_),
+                          16, 54, ink);
+            for (int dash = 0; dash < 28; ++dash) {
+                drawRect(16 + dash * 10, 63, 5, 1,
+                         sf::Color(190, 181, 157));
+            }
+            const auto drawFallingLine =
+                [this](const std::string& text, int row, float y,
+                       sf::Color color) {
+                    const float elapsed =
+                        daySummaryElapsed_ - 0.2f - row * 0.48f;
+                    if (elapsed < 0.f) return;
+                    const float progress = std::clamp(elapsed / 0.42f, 0.f, 1.f);
+                    const float eased = progress * progress * (3.f - 2.f * progress);
+                    drawPixelText(text, 16, y - (1.f - eased) * 8.f, color);
+                };
+            drawFallingLine("LLEGARON " + std::to_string(dailyArrivals_) +
+                                "  ATENDIDOS " + std::to_string(dailyTreated_),
+                            0, 66.f, sf::Color(34, 95, 71));
+            drawFallingLine("RECHAZADOS " +
+                                std::to_string(dailyRejected_) + "  ESPERA " +
+                                std::to_string(dailyWaiting_),
+                            1, 76.f, sf::Color(123, 78, 38));
+            drawFallingLine("MORGUE " + std::to_string(dailyLost_) +
+                                "  INGRESOS $" +
+                                std::to_string(static_cast<int>(dailyIncome_)) +
+                                "  GASTOS $" +
+                                std::to_string(static_cast<int>(dailyExpenses_)),
+                            2, 86.f, ink);
             if (gameFinished_) {
                 drawButton(102, 136, 116, 12, "VER CIERRE", true, true);
                 drawPixelText("ENTER/SEGUIR: VER CIERRE", 78, 165, pale);
@@ -805,16 +973,21 @@ void GraphicalApp::drawGame() {
             const int supplyCost = simulation::Simulation::supplyPrice(supply);
 
             drawButton(8, 108, 11, 11, "<", true, false);
-            drawButton(21, 108, 180, 11,
-                       "PERSONAL #" + std::to_string(selectedStaff.getId()) +
-                           " NIV " + std::to_string(selectedStaff.getLevel()),
+            drawButton(21, 108, 145, 11,
+                       "PERS #" + std::to_string(selectedStaff.getId()) +
+                           " N" + std::to_string(selectedStaff.getLevel()) +
+                           " F" + std::to_string(selectedStaff.getFatigue()) +
+                           "%",
                        true, false);
-            drawButton(204, 108, 11, 11, ">", true, false);
-            drawButton(224, 108, 88, 11,
-                       staffCost > 0 ? "SUBIR $" + std::to_string(staffCost)
-                                     : "NIVEL MAX",
+            drawButton(167, 108, 11, 11, ">", true, false);
+            drawButton(180, 108, 68, 11,
+                       staffCost > 0 ? "$" + std::to_string(staffCost) + " UP"
+                                     : "MAX",
                        staffCost > 0 && simulation_->getFunds() >= staffCost,
                        false);
+            drawButton(252, 108, 60, 11,
+                       selectedStaff.isOnDuty() ? "DESCANSO" : "ACTIVAR",
+                       true, !selectedStaff.isOnDuty());
             drawButton(8, 121, 11, 11, "<", true, false);
             drawButton(21, 121, 180, 11,
                        std::string(doctorGradeLabels[selectedDoctorGrade_]) +
@@ -845,10 +1018,12 @@ void GraphicalApp::drawGame() {
                        simulation_->getFunds() >= supplyCost &&
                            resources.canStoreSupply(1),
                        false);
-            drawPixelText("ENTER/SEGUIR: DIA SIGUIENTE  STOCK " +
+            drawPixelText("ENTER: SIGUIENTE DIA", 16, 165, pale);
+            drawPixelText("STOCK " +
                               std::to_string(resources.getStorageUsed()) +
                               "/" + std::to_string(resources.getStorageCapacity()),
-                          16, 165, pale);
+                          145, 165, pale);
+            drawButton(239, 163, 73, 13, "EQUIPO", true, true);
             if (!notice_.empty()) drawPixelText(notice_, 8, 173, pale);
             return;
         }
@@ -866,10 +1041,19 @@ void GraphicalApp::drawGame() {
                               "   ESPACIO PARA CADA PACIENTE",
                           8, 165, sf::Color(185, 201, 209));
         }
-        if (livePaused_) drawPixelText("PAUSADO  ENTER/ESPACIO PARA SEGUIR",
-                                       65, 177, white);
-        else drawPixelText("IZQ/DER: VEL. ENTER: PAUSA ESC: MENU",
-                           48, 177, pale);
+        if (livePaused_) {
+            drawPixelText("PAUSADO ENTER/ESPACIO PARA SEGUIR",
+                          65, 173, white);
+        } else if (liveReport_ && !liveReport_->doctorThoughts.empty()) {
+            const simulation::DoctorThought& thought =
+                liveReport_->doctorThoughts.back();
+            drawPixelText("DR#" + std::to_string(thought.patientId) + ": " +
+                              thought.explanation,
+                          8, 173, sf::Color(183, 225, 255));
+        } else {
+            drawPixelText("IZQ/DER: VEL. ENTER: PAUSA ESC: MENU",
+                          48, 173, pale);
+        }
         return;
     }
     if (liveMode_) {
@@ -1026,11 +1210,19 @@ void GraphicalApp::drawLiveHospitalScene(float animationTime) {
             const float x = 102.f + (doctorIndex % 3) * 47.f;
             const float y = 119.f + (doctorIndex / 3) * 18.f + bob;
             drawDoctorSprite(x, y, member.getEffectiveLevel());
+            drawRect(x + 1, y + 18, 15, 2, sf::Color(20, 38, 54));
+            drawRect(x + 1, y + 18, 15.f * member.getFatigue() / 100.f, 2,
+                     member.getFatigue() >= 70 ? sf::Color(236, 108, 94)
+                                               : sf::Color(255, 193, 88));
             ++doctorIndex;
         } else {
             const float x = 117.f + (nurseIndex % 3) * 47.f;
             const float y = 130.f - (nurseIndex / 3) * 14.f + bob;
             drawNurseSprite(x, y);
+            drawRect(x + 1, y + 18, 15, 2, sf::Color(20, 38, 54));
+            drawRect(x + 1, y + 18, 15.f * member.getFatigue() / 100.f, 2,
+                     member.getFatigue() >= 70 ? sf::Color(236, 108, 94)
+                                               : sf::Color(255, 193, 88));
             ++nurseIndex;
         }
     }
@@ -1065,7 +1257,9 @@ void GraphicalApp::drawLiveHospitalScene(float animationTime) {
         drawStretcherSprite(x, y);
     }
 
-    const float phaseTime = liveReport_ ? liveElapsed_ - 2.2f : liveElapsed_;
+    const float phaseTime =
+        liveReport_ ? liveElapsed_ - patientIntakeDuration : liveElapsed_;
+    int nextAmbulanceRank = 0;
     for (std::size_t index = 0;
          index < std::min<std::size_t>(8, livePatients_.size()); ++index) {
         const simulation::PatientCase& patient = livePatients_[index];
@@ -1078,30 +1272,98 @@ void GraphicalApp::drawLiveHospitalScene(float animationTime) {
             std::find(liveReport_->lostPatientIds.begin(),
                       liveReport_->lostPatientIds.end(), id) !=
                 liveReport_->lostPatientIds.end();
-        if (showingDaySummary_ && (treated || lost)) continue;
-        const float stagger = static_cast<float>(index) * 0.28f;
+        const bool rejected = liveReport_ &&
+            std::find(liveReport_->rejectedPatientIds.begin(),
+                      liveReport_->rejectedPatientIds.end(), id) !=
+                liveReport_->rejectedPatientIds.end();
+        if (showingDaySummary_ && (treated || lost || rejected)) continue;
+        const bool newArrival = index >= liveArrivalStartIndex_;
         const float roomX = 96.f + static_cast<float>(index % 3) * 47.f;
         const float roomY = 84.f + static_cast<float>(index / 3) * 20.f;
         float x = 18.f + static_cast<float>(index % 3) * 15.f;
         float y = 124.f + static_cast<float>(index / 3) * 13.f;
         bool walking = false;
         bool carried = false;
+        bool onAmbulance = false;
+        int maximumSeverity = 0;
+        for (const core::Injury& injury : patient.patient.getInjuries()) {
+            maximumSeverity = std::max(maximumSeverity, injury.getseverity());
+        }
+        const bool ambulanceArrival = newArrival && !liveReport_ &&
+                                      maximumSeverity >= 3;
+        const int ambulanceRank =
+            ambulanceArrival ? nextAmbulanceRank++ : -1;
+        const float seatX =
+            18.f + static_cast<float>(index % 3) * 15.f;
+        const float seatY =
+            124.f + static_cast<float>(index / 3) * 13.f;
+        const float stagger = ambulanceArrival
+                                  ? static_cast<float>(ambulanceRank) * 1.1f
+                              : newArrival
+                                  ? static_cast<float>(
+                                        index - liveArrivalStartIndex_) * 0.38f
+                                  : 0.f;
 
         if (!liveReport_) {
-            const float progress = std::clamp((liveElapsed_ - stagger) / 1.7f,
-                                              0.f, 1.f);
-            const float eased = progress * progress * (3.f - 2.f * progress);
-            x = 19.f + (roomX - 19.f) * eased;
-            y = 128.f + (roomY - 128.f) * eased;
-            walking = progress > 0.f && progress < 1.f;
+            if (!newArrival) {
+                x = seatX;
+                y = seatY;
+            } else {
+                const float arrivalTime = liveElapsed_ - stagger;
+                if (ambulanceArrival && arrivalTime >= 0.f &&
+                    arrivalTime < 1.6f) {
+                    const float approach =
+                        std::clamp(arrivalTime / 1.15f, 0.f, 1.f);
+                    const float departure =
+                        std::clamp((arrivalTime - 1.15f) / 0.45f, 0.f, 1.f);
+                    const float ambulanceX =
+                        -29.f + 37.f * approach - 37.f * departure;
+                    drawAmbulanceSprite(ambulanceX, 135.f, animationTime);
+                    if (arrivalTime < 1.15f) {
+                        x = ambulanceX + 13.f;
+                        y = 132.f;
+                        onAmbulance = true;
+                    } else {
+                        const float unload =
+                            (arrivalTime - 1.15f) / 0.45f;
+                        x = 21.f + (seatX - 21.f) * unload;
+                        y = 132.f + (seatY - 132.f) * unload;
+                        carried = true;
+                    }
+                } else if (ambulanceArrival && arrivalTime < 0.f) {
+                    x = seatX;
+                    y = seatY;
+                } else {
+                    const float walkStart = ambulanceArrival ? 1.6f : 0.f;
+                    const float progress = std::clamp(
+                        (arrivalTime - walkStart) / 2.8f, 0.f, 1.f);
+                    const float eased =
+                        progress * progress * (3.f - 2.f * progress);
+                    const float entryX = ambulanceArrival ? 43.f : 12.f;
+                    const float entryY = ambulanceArrival ? 128.f : 140.f;
+                    x = entryX + (seatX - entryX) * eased;
+                    y = entryY + (seatY - entryY) * eased;
+                    walking = progress > 0.f && progress < 1.f;
+                }
+            }
         } else if (treated) {
             const float treatmentTime = phaseTime - stagger;
-            if (treatmentTime < 2.8f) {
+            const float walkInDuration = 2.f;
+            const float treatmentStart = walkInDuration + 2.8f;
+            if (treatmentTime < walkInDuration) {
+                const float progress = std::clamp(
+                    treatmentTime / walkInDuration, 0.f, 1.f);
+                const float eased = progress * progress * (3.f - 2.f * progress);
+                x = seatX + (roomX - seatX) * eased;
+                y = seatY + (roomY - seatY) * eased;
+                walking = progress > 0.f && progress < 1.f;
+            } else if (treatmentTime < treatmentStart) {
                 x = roomX;
                 y = roomY + std::sin(animationTime * 3.f + index) * 0.5f;
             } else {
                 const float progress =
-                    std::clamp((treatmentTime - 2.8f) / 2.f, 0.f, 1.f);
+                    std::clamp((treatmentTime - treatmentStart) / 2.f,
+                               0.f, 1.f);
                 if (progress < 0.58f) {
                     const float corridorProgress = progress / 0.58f;
                     const float eased = corridorProgress * corridorProgress *
@@ -1119,31 +1381,44 @@ void GraphicalApp::drawLiveHospitalScene(float animationTime) {
             }
         } else if (lost) {
             const float transferTime = phaseTime - stagger;
-            if (transferTime < 2.8f) {
+            const float walkInDuration = 2.f;
+            const float transferStart = walkInDuration + 2.8f;
+            if (transferTime < walkInDuration) {
+                const float progress = std::clamp(
+                    transferTime / walkInDuration, 0.f, 1.f);
+                const float eased = progress * progress * (3.f - 2.f * progress);
+                x = seatX + (roomX - seatX) * eased;
+                y = seatY + (roomY - seatY) * eased;
+                walking = progress > 0.f && progress < 1.f;
+            } else if (transferTime < transferStart) {
                 x = roomX;
                 y = roomY;
             } else {
                 const float progress =
-                    std::clamp((transferTime - 2.8f) / 2.f, 0.f, 1.f);
+                    std::clamp((transferTime - transferStart) / 2.f,
+                               0.f, 1.f);
                 const float eased = progress * progress * (3.f - 2.f * progress);
                 x = roomX + (259.f - roomX) * eased;
                 y = roomY + (137.f - roomY) * eased;
                 carried = true;
             }
+        } else if (rejected) {
+            const float progress =
+                std::clamp((phaseTime - stagger) / 2.6f, 0.f, 1.f);
+            const float eased = progress * progress * (3.f - 2.f * progress);
+            x = seatX + (-18.f - seatX) * eased;
+            y = seatY + (134.f - seatY) * eased;
+            walking = progress > 0.f && progress < 1.f;
+            if (progress >= 1.f) continue;
         } else {
-            // Cases still waiting stay in admissions, rather than vanishing.
-            x = 18.f + static_cast<float>(index % 3) * 15.f;
-            y = 124.f + static_cast<float>(index / 3) * 13.f;
-            if (!liveReport_ && liveElapsed_ > stagger) {
-                const float progress =
-                    std::clamp((liveElapsed_ - stagger) / 1.7f, 0.f, 1.f);
-                const float eased = progress * progress * (3.f - 2.f * progress);
-                x = 19.f + (roomX - 19.f) * eased;
-                y = 128.f + (roomY - 128.f) * eased;
-                walking = progress > 0.f && progress < 1.f;
-            }
+            // Unserved cases stay in the warm intake zone for the next shift.
+            x = seatX;
+            y = seatY;
         }
-        if (carried) {
+        if (onAmbulance) {
+            drawPatientSprite(x, y, triageColor(patient.getTriageColor()),
+                              animationTime + static_cast<float>(index), false);
+        } else if (carried) {
             drawStretcherSprite(x, y);
         } else {
             drawPatientSprite(x, y,
@@ -1151,13 +1426,66 @@ void GraphicalApp::drawLiveHospitalScene(float animationTime) {
                                       : triageColor(patient.getTriageColor()),
                               animationTime + static_cast<float>(index), walking);
         }
+        if (!treated && !lost &&
+            patient.getTriageColor() == core::TriageColor::Red &&
+            liveReport_) {
+            const auto thought = std::find_if(
+                liveReport_->doctorThoughts.begin(),
+                liveReport_->doctorThoughts.end(),
+                [id](const simulation::DoctorThought& entry) {
+                    return entry.patientId == id;
+                });
+            if (thought != liveReport_->doctorThoughts.end()) {
+                std::string reason = "SIN EQUIPO";
+                if (thought->explanation.find("sangre") != std::string::npos) {
+                    reason = "SIN SANGRE";
+                } else if (thought->explanation.find("medicos") !=
+                           std::string::npos) {
+                    reason = "MED OCUP.";
+                } else if (thought->explanation.find("enfermeria") !=
+                           std::string::npos) {
+                    reason = "SIN ENFER.";
+                }
+                const bool wasRejected = rejected;
+                const float bubbleX = std::clamp(x - 25.f, 8.f, 238.f);
+                const float bubbleY = std::max(62.f, y - 22.f);
+                drawRect(bubbleX + 1, bubbleY + 1, 68, 17,
+                         sf::Color(8, 14, 20));
+                drawRect(bubbleX, bubbleY, 68, 16,
+                         sf::Color(236, 229, 204));
+                drawRect(bubbleX, bubbleY, 68, 1, sf::Color(80, 83, 79));
+                drawRect(bubbleX, bubbleY + 15, 68, 1,
+                         sf::Color(80, 83, 79));
+                drawPixelText(wasRejected ? "RECHAZO" : "EN ESPERA",
+                              bubbleX + 3, bubbleY + 1,
+                              wasRejected ? sf::Color(171, 47, 52)
+                                          : sf::Color(44, 49, 52));
+                drawPixelText(reason, bubbleX + 3, bubbleY + 8,
+                              sf::Color(44, 49, 52));
+            }
+        }
+        if (treated) {
+            const float timeSinceDoctor =
+                phaseTime - stagger - 2.f;
+            const float popupTime = timeSinceDoctor - 3.45f;
+            if (popupTime >= 0.f && popupTime < 1.3f) {
+                const float rise = std::clamp(
+                    popupTime / 1.3f, 0.f, 1.f);
+                const float popupY = y - 8.f - rise * 7.f;
+                drawPixelText("1", x + 5.f, popupY + 1.f,
+                              sf::Color(7, 34, 25));
+                drawPixelText("1", x + 4.f, popupY,
+                              sf::Color(107, 255, 149));
+            }
+        }
     }
 
     drawPixelText("ESPERA " +
                       std::to_string(livePatients_.size() -
                           std::min(livePatients_.size(),
-                                   liveReport_ ? liveReport_->treatedPatientIds.size() +
-                                                     liveReport_->lostPatientIds.size()
+                                    liveReport_ ? liveReport_->treatedPatientIds.size() +
+                                                      liveReport_->lostPatientIds.size() +
+                                                      liveReport_->rejectedPatientIds.size()
                                                : std::size_t{0})),
                   16, 151, sf::Color(255, 222, 174));
     drawPixelText("VIVOS " + std::to_string(dailyTreatedCases_.size()),
@@ -1181,20 +1509,40 @@ void GraphicalApp::drawStretcherSprite(float x, float y) {
              sf::Color(33, 63, 91));
 }
 
+void GraphicalApp::drawAmbulanceSprite(float x, float y, float animationTime) {
+    const bool redFlash = std::fmod(animationTime * 7.f, 1.f) < 0.5f;
+    drawRect(x + 3, y + 11, 31, 3, sf::Color(22, 30, 39));
+    drawRect(x + 1, y + 3, 23, 11, sf::Color(226, 235, 229));
+    drawRect(x + 21, y + 6, 13, 8, sf::Color(205, 222, 224));
+    drawRect(x + 24, y + 7, 7, 4, sf::Color(48, 91, 119));
+    drawRect(x + 2, y + 9, 21, 3, red);
+    drawRect(x + 9, y + 5, 2, 7, white);
+    drawRect(x + 6, y + 7, 8, 2, white);
+    drawRect(x + 26, y + 2, 5, 2,
+             redFlash ? sf::Color(255, 72, 78) : sf::Color(80, 153, 245));
+    drawRect(x + 4, y + 13, 7, 4, sf::Color(32, 40, 49));
+    drawRect(x + 25, y + 13, 7, 4, sf::Color(32, 40, 49));
+    drawRect(x + 5, y + 14, 3, 2, sf::Color(155, 183, 194));
+    drawRect(x + 27, y + 14, 3, 2, sf::Color(155, 183, 194));
+    drawRect(x, y + 7, 2, 3, sf::Color(255, 223, 133));
+}
+
 void GraphicalApp::updateLiveSimulation(float deltaSeconds) {
     if (!liveRunning_ || livePaused_) return;
+    if (showingTeamPanel_) return;
     const float simulationDelta =
         deltaSeconds * liveSpeeds[liveSpeedIndex_];
     if (showingDaySummary_) {
         daySummaryElapsed_ += simulationDelta;
-        if (daySummaryElapsed_ >= 10.f) continueAfterDaySummary();
         return;
     }
     if (gameFinished_) return;
     liveElapsed_ += simulationDelta;
-    if (!liveReport_ && liveElapsed_ >= 2.2f) {
+    if (!liveReport_ && liveElapsed_ >= patientIntakeDuration) {
         resolveLiveTurn();
-    } else if (liveReport_ && liveElapsed_ >= 9.5f) {
+    } else if (liveReport_ &&
+               liveElapsed_ >=
+                   patientIntakeDuration + treatmentAnimationDuration) {
         if (liveReport_->shift == 2) {
             showingDaySummary_ = true;
             daySummaryElapsed_ = 0.f;
@@ -1212,6 +1560,10 @@ void GraphicalApp::startLiveSimulation() {
     if (!simulation_ || liveRunning_ || gameFinished_) return;
     if (!preview_ && !simulation_->isTurnPrepared()) {
         preview_ = simulation_->beginTurn();
+        liveArrivalStartIndex_ =
+            preview_->patients.size() -
+            std::min(preview_->patients.size(),
+                     static_cast<std::size_t>(preview_->newArrivals));
     }
     if (!preview_) return;
     liveMode_ = true;
@@ -1232,6 +1584,7 @@ void GraphicalApp::cycleLiveSpeed(int direction) {
 
 void GraphicalApp::continueAfterDaySummary() {
     showingDaySummary_ = false;
+    showingTeamPanel_ = false;
     daySummaryElapsed_ = 0.f;
     if (gameFinished_) {
         liveRunning_ = false;
@@ -1612,6 +1965,22 @@ void GraphicalApp::upgradeSelectedStaff() {
     } else {
         notice_ = "NO SE PUDO MEJORAR AL PERSONAL";
     }
+}
+
+void GraphicalApp::toggleSelectedStaffDuty() {
+    if (!simulation_ || simulation_->getStaff().empty()) return;
+    selectedStaffIndex_ %= simulation_->getStaff().size();
+    const core::StaffMember& member =
+        simulation_->getStaff()[selectedStaffIndex_];
+    const bool putOnDuty = !member.isOnDuty();
+    const int staffId = member.getId();
+    if (!simulation_->setStaffOnDuty(staffId, putOnDuty)) {
+        notice_ = "NO SE PUDO CAMBIAR EL TURNO DEL PERSONAL";
+        return;
+    }
+    saveProgress();
+    notice_ = putOnDuty ? "PERSONAL ACTIVADO PARA EL SIGUIENTE TURNO"
+                        : "PERSONAL DESCANSARA EL SIGUIENTE TURNO";
 }
 
 void GraphicalApp::upgradeSelectedMachine() {

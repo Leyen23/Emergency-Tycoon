@@ -52,6 +52,7 @@ private:
     void continueAfterDaySummary();
     void drawLiveHospitalScene(float animationTime);
     void drawStretcherSprite(float x, float y);
+    void drawAmbulanceSprite(float x, float y, float animationTime);
     void startAmbientMusic();
     bool saveProgress() const;
     bool hasSavedGame() const;
@@ -62,6 +63,7 @@ private:
     void drawMainMenu();
     void drawSettings();
     void drawStatistics();
+    void drawTeamManagement();
     void drawGame();
     void drawHospitalScene(float animationTime);
     void drawHospitalBuilding(float x, float y);
@@ -80,6 +82,7 @@ private:
     void cycleMachine(int direction);
     void cycleDoctorGrade(int direction);
     void cycleStaff(int direction);
+    void toggleSelectedStaffDuty();
     void hireSelectedDoctor();
     void upgradeSelectedStaff();
     void upgradeSelectedMachine();
@@ -128,7 +131,10 @@ private:
     bool livePaused_ = false;
     int liveSpeedIndex_ = 1;
     float liveElapsed_ = 0.f;
+    std::size_t liveArrivalStartIndex_ = 0;
     bool showingDaySummary_ = false;
+    bool showingTeamPanel_ = false;
+    int teamPage_ = 0;
     float daySummaryElapsed_ = 0.f;
     int summaryDay_ = 0;
     int dailyArrivals_ = 0;

@@ -69,6 +69,12 @@ struct TurnPreview {
     std::vector<PatientCase> patients;
 };
 
+struct DoctorThought {
+    int patientId = 0;
+    std::string explanation;
+    int urgencyScore = 0;
+};
+
 struct TurnReport {
     int turn = 0;
     int day = 0;
@@ -80,6 +86,7 @@ struct TurnReport {
     std::vector<int> waitingPatientIds;
     std::vector<int> lostPatientIds;
     std::vector<PatientCase> lostPatients;
+    std::vector<DoctorThought> doctorThoughts;
     std::vector<int> leveledUpStaffIds;
     std::vector<std::string> failedPurchases;
     double income = 0.0;

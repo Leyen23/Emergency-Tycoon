@@ -958,6 +958,15 @@ void testDoctorBehaviorTreeAndMachineUpgrades() {
     const simulation::DoctorBehaviorTree behavior;
     require(behavior.shouldTreat(patientCase, true, true, true),
             "el árbol deja pasar un caso con personal e insumos disponibles");
+    const simulation::DoctorAssessment initialAssessment =
+        behavior.assess(patientCase, true, true, true);
+    patientCase.waitingTurns = 2;
+    const simulation::DoctorAssessment delayedAssessment =
+        behavior.assess(patientCase, true, true, true);
+    require(delayedAssessment.urgencyScore > initialAssessment.urgencyScore &&
+                delayedAssessment.thought.find("URGENTE") != std::string::npos,
+            "el pensamiento debe elevar la urgencia al crecer la espera");
+    patientCase.waitingTurns = 0;
     require(!behavior.shouldTreat(patientCase, false, true, true),
             "el árbol espera si no hay doctor disponible");
     require(!behavior.shouldTreat(patientCase, true, false, true),
@@ -972,6 +981,17 @@ void testDoctorBehaviorTreeAndMachineUpgrades() {
     core::Patient fracture(802, "Fractura", core::Priority::High,
                            core::Personality::Neutral, core::Gender::Other, 34);
     fracture.addInjury(core::Injury(core::Fracture, 3));
+    const simulation::PatientCase severeFracture{fracture, 1, 72, false};
+    const simulation::DoctorAssessment bloodAssessment =
+        behavior.assess(severeFracture, true, true, true);
+    const simulation::DoctorAssessment missingBloodAssessment =
+        behavior.assess(severeFracture, true, true, false);
+    require(bloodAssessment.needsBlood &&
+                bloodAssessment.thought.find("SANGRE LISTA") != std::string::npos,
+            "el árbol debe señalar sangre necesaria y disponible");
+    require(!missingBloodAssessment.canTreat &&
+                missingBloodAssessment.thought.find("sangre") != std::string::npos,
+            "el árbol debe explicar la espera por falta de sangre");
     require(hospital.machineUpgradeCost(core::MachineType::Xray) == 700,
             "la primera mejora de rayos X debe escalar desde el equipo inicial");
     require(hospital.effectiveTreatmentEffort(fracture) == 3,
