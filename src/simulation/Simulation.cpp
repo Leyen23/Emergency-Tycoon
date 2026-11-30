@@ -210,6 +210,16 @@ TurnReport Simulation::resolveTurn(const TurnPlan& plan) {
         });
     waitingPatients_.erase(afterTreatment, waitingPatients_.end());
 
+    if (plan.rejectUnservedPatients) {
+        for (const PatientCase& patientCase : waitingPatients_) {
+            report.rejectedPatientIds.push_back(patientCase.patient.getid());
+        }
+        reputation_ = std::max(
+            0, reputation_ -
+                   static_cast<int>(waitingPatients_.size()) * 3);
+        waitingPatients_.clear();
+    }
+
     for (auto patientIt = waitingPatients_.begin();
          patientIt != waitingPatients_.end();) {
         ++patientIt->waitingTurns;
@@ -566,6 +576,23 @@ bool Simulation::upgradeMachine(core::MachineType machine) {
         return false;
     }
     resources_.addmachine(machine, 1);
+    return true;
+}
+
+bool Simulation::purchaseSupply(core::SupplyType supply, int quantity) {
+    const int supplyIndex = static_cast<int>(supply);
+    if (supplyIndex < 0 ||
+        supplyIndex >= static_cast<int>(core::SupplyType::Count) ||
+        quantity <= 0 ||
+        !resources_.canStoreSupply(quantity)) {
+        return false;
+    }
+    const int unitPrice = supplyPrice(supply);
+    const double cost = static_cast<double>(unitPrice) * quantity;
+    if (unitPrice <= 0 || !resources_.spendfounds(cost)) {
+        return false;
+    }
+    resources_.addsupply(supply, quantity);
     return true;
 }
 

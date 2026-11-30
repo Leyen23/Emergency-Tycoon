@@ -56,6 +56,8 @@ struct TurnPlan {
     // Explicitly discharge patients without treatment. Other patients are triaged automatically.
     std::vector<int> rejectedPatientIds;
     std::vector<PurchaseOrder> purchases;
+    // Close the day by rejecting any patients that the team could not treat.
+    bool rejectUnservedPatients = false;
 };
 
 struct TurnPreview {
@@ -108,6 +110,7 @@ public:
     bool setStaffOnDuty(int staffId, bool onDuty);
     int upgradeCost(int staffId) const;
     bool upgradeMachine(core::MachineType machine);
+    bool purchaseSupply(core::SupplyType supply, int quantity = 1);
     int machineUpgradeCost(core::MachineType machine) const;
     int effectiveTreatmentEffort(const core::Patient& patient) const;
     int hireCost(core::StaffRole role,

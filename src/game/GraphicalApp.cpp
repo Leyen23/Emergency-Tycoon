@@ -7,6 +7,8 @@
 #include <cstdint>
 #include <fstream>
 #include <iomanip>
+#include <iostream>
+#include <sstream>
 #include <string_view>
 #include <vector>
 
@@ -118,10 +120,12 @@ bool contains(float x, float y, float left, float top, float width,
 
 GraphicalApp::GraphicalApp(std::uint32_t seed)
     : seed_(seed), logicalView_(sf::FloatRect({0.f, 0.f},
-                                               {canvasWidth, canvasHeight})),
+      {canvasWidth, canvasHeight})),
       savePath_("out/emergency_tycoon.save"),
-      settingsPath_("out/settings.cfg") {
+      settingsPath_("out/settings.cfg"),
+      historyPath_("out/hospital_records.log") {
     loadSettings();
+    loadPatientHistory();
     applyWindowSettings();
     startAmbientMusic();
 
@@ -142,12 +146,23 @@ GraphicalApp::GraphicalApp(std::uint32_t seed)
 int GraphicalApp::run() {
     sf::Clock frameClock;
     while (window_.isOpen()) {
-        while (const std::optional<sf::Event> event = window_.pollEvent()) {
-            handleEvent(*event);
+        try {
+            while (const std::optional<sf::Event> event = window_.pollEvent()) {
+                handleEvent(*event);
+            }
+            if (!window_.isOpen()) break;
+            updateLiveSimulation(frameClock.restart().asSeconds());
+            draw();
+        } catch (const std::exception& error) {
+            std::cerr << "Error en la interfaz/simulacion: " << error.what()
+                      << '\n';
+            window_.close();
+            return 1;
+        } catch (...) {
+            std::cerr << "Error inesperado en la interfaz/simulacion.\n";
+            window_.close();
+            return 1;
         }
-        if (!window_.isOpen()) break;
-        updateLiveSimulation(frameClock.restart().asSeconds());
-        draw();
     }
     return 0;
 }
@@ -169,6 +184,28 @@ void GraphicalApp::saveSettings() const {
     std::filesystem::create_directories(settingsPath_.parent_path(), error);
     std::ofstream output(settingsPath_, std::ios::trunc);
     if (output) output << settings_.resolutionIndex << ' ' << settings_.fullscreen << '\n';
+}
+
+void GraphicalApp::loadPatientHistory() {
+    std::ifstream input(historyPath_);
+    int recordKey = 0;
+    int patientId = 0;
+    std::string name;
+    std::string outcome;
+    std::string triage;
+    std::string injuries;
+    int day = 0;
+    int shift = 0;
+    while (input >> recordKey >> patientId >> std::quoted(name) >>
+           std::quoted(outcome) >> day >> shift >> std::quoted(triage) >>
+           std::quoted(injuries)) {
+        std::ostringstream value;
+        value << std::quoted(name) << ' ' << std::quoted(outcome) << ' ' << day
+              << ' ' << shift << ' ' << std::quoted(triage) << ' '
+              << std::quoted(injuries) << ' ' << patientId;
+        patientHistory_.insert(recordKey, value.str());
+        patientRecordOrder_.push_back(recordKey);
+    }
 }
 
 void GraphicalApp::applyWindowSettings() {
@@ -204,17 +241,31 @@ void GraphicalApp::handleEvent(const sf::Event& event) {
     if (const auto* key = event.getIf<sf::Event::KeyPressed>()) {
         if (key->code == sf::Keyboard::Key::Escape) {
             if (screen_ == Screen::Game) returnToMenu();
-            else if (screen_ == Screen::Settings) screen_ = Screen::MainMenu;
+            else if (screen_ == Screen::Settings ||
+                     screen_ == Screen::Statistics) {
+                screen_ = Screen::MainMenu;
+            }
             else window_.close();
             return;
         }
         if (screen_ == Screen::MainMenu) {
             if (key->code == sf::Keyboard::Key::Up) {
-                menuSelection_ = (menuSelection_ + 3) % 4;
+                menuSelection_ = (menuSelection_ + 4) % 5;
             } else if (key->code == sf::Keyboard::Key::Down) {
-                menuSelection_ = (menuSelection_ + 1) % 4;
+                menuSelection_ = (menuSelection_ + 1) % 5;
             } else if (key->code == sf::Keyboard::Key::Enter) {
                 activateMenuOption(menuSelection_);
+            }
+        } else if (screen_ == Screen::Statistics) {
+            const int pageCount =
+                static_cast<int>((patientRecordOrder_.size() + 2) / 3);
+            if (key->code == sf::Keyboard::Key::Left) {
+                statisticsPage_ = std::max(0, statisticsPage_ - 1);
+            } else if (key->code == sf::Keyboard::Key::Right) {
+                statisticsPage_ =
+                    std::min(std::max(0, pageCount - 1), statisticsPage_ + 1);
+            } else if (key->code == sf::Keyboard::Key::Enter) {
+                screen_ = Screen::MainMenu;
             }
         } else if (screen_ == Screen::Settings) {
             if (key->code == sf::Keyboard::Key::Left ||
@@ -241,7 +292,8 @@ void GraphicalApp::handleEvent(const sf::Event& event) {
         } else if (screen_ == Screen::Game) {
             if (liveRunning_ && (key->code == sf::Keyboard::Key::Space ||
                                  key->code == sf::Keyboard::Key::Enter)) {
-                livePaused_ = !livePaused_;
+                if (showingDaySummary_) continueAfterDaySummary();
+                else livePaused_ = !livePaused_;
             } else if (liveRunning_ && key->code == sf::Keyboard::Key::Left) {
                 cycleLiveSpeed(-1);
             } else if (liveRunning_ && key->code == sf::Keyboard::Key::Right) {
@@ -270,32 +322,47 @@ void GraphicalApp::handleClick(sf::Vector2f position) {
     const float x = position.x;
     const float y = position.y;
     if (screen_ == Screen::MainMenu) {
-        if (contains(x, y, 129, 49, 165, 15)) activateMenuOption(0);
-        else if (contains(x, y, 129, 71, 165, 15)) activateMenuOption(1);
-        else if (contains(x, y, 129, 93, 165, 15)) activateMenuOption(2);
-        else if (contains(x, y, 129, 115, 165, 15)) activateMenuOption(3);
+        if (contains(x, y, 145, 49, 150, 12)) activateMenuOption(0);
+        else if (contains(x, y, 145, 67, 150, 12)) activateMenuOption(1);
+        else if (contains(x, y, 145, 85, 150, 12)) activateMenuOption(2);
+        else if (contains(x, y, 145, 103, 150, 12)) activateMenuOption(3);
+        else if (contains(x, y, 145, 121, 150, 12)) activateMenuOption(4);
+        return;
+    }
+    if (screen_ == Screen::Statistics) {
+        const int pageCount =
+            static_cast<int>((patientRecordOrder_.size() + 2) / 3);
+        if (contains(x, y, 8, 150, 78, 12)) {
+            statisticsPage_ = std::max(0, statisticsPage_ - 1);
+        } else if (contains(x, y, 92, 150, 78, 12)) {
+            statisticsPage_ =
+                std::min(std::max(0, pageCount - 1), statisticsPage_ + 1);
+        } else if (contains(x, y, 234, 150, 78, 12) ||
+                   contains(x, y, 105, 164, 110, 12)) {
+            screen_ = Screen::MainMenu;
+        }
         return;
     }
     if (screen_ == Screen::Settings) {
-        if (contains(x, y, 88, 75, 24, 14) || contains(x, y, 214, 75, 24, 14)) {
+        if (contains(x, y, 88, 75, 24, 12) || contains(x, y, 214, 75, 24, 12)) {
             const int direction = x < 150 ? -1 : 1;
             settings_.resolutionIndex =
                 (settings_.resolutionIndex + direction + 3) % 3;
             settingsSelection_ = 0;
             saveSettings();
             applyWindowSettings();
-        } else if (contains(x, y, 94, 102, 152, 14)) {
+        } else if (contains(x, y, 94, 102, 152, 12)) {
             settingsSelection_ = 1;
             settings_.fullscreen = !settings_.fullscreen;
             saveSettings();
             applyWindowSettings();
-        } else if (contains(x, y, 105, 132, 110, 14)) {
+        } else if (contains(x, y, 105, 132, 110, 12)) {
             screen_ = Screen::MainMenu;
         }
         return;
     }
     if (screen_ != Screen::Game) return;
-    if (gameFinished_) {
+    if (gameFinished_ && !showingDaySummary_) {
         if (contains(x, y, 90, 133, 140, 18)) returnToMenu();
         return;
     }
@@ -303,35 +370,55 @@ void GraphicalApp::handleClick(sf::Vector2f position) {
         if (contains(x, y, 223, 32, 43, 14)) {
             cycleLiveSpeed(1);
         } else if (contains(x, y, 273, 32, 39, 14)) {
-            livePaused_ = !livePaused_;
+            if (showingDaySummary_) continueAfterDaySummary();
+            else livePaused_ = !livePaused_;
+        } else if (showingDaySummary_) {
+            if (gameFinished_ && contains(x, y, 102, 136, 116, 12)) {
+                continueAfterDaySummary();
+            } else if (contains(x, y, 8, 108, 11, 11)) cycleStaff(-1);
+            else if (contains(x, y, 21, 108, 180, 11)) cycleStaff(1);
+            else if (contains(x, y, 204, 108, 11, 11)) cycleStaff(1);
+            else if (contains(x, y, 224, 108, 88, 11)) upgradeSelectedStaff();
+            else if (contains(x, y, 8, 121, 11, 11)) cycleDoctorGrade(-1);
+            else if (contains(x, y, 21, 121, 180, 11)) hireSelectedDoctor();
+            else if (contains(x, y, 204, 121, 11, 11)) cycleDoctorGrade(1);
+            else if (contains(x, y, 8, 134, 11, 11)) cycleMachine(-1);
+            else if (contains(x, y, 21, 134, 163, 11)) cycleMachine(1);
+            else if (contains(x, y, 187, 134, 11, 11)) cycleMachine(1);
+            else if (contains(x, y, 204, 134, 108, 11))
+                upgradeSelectedMachine();
+            else if (contains(x, y, 8, 147, 11, 11)) cycleSupply(-1);
+            else if (contains(x, y, 21, 147, 187, 11)) cycleSupply(1);
+            else if (contains(x, y, 211, 147, 11, 11)) cycleSupply(1);
+            else if (contains(x, y, 228, 147, 84, 11)) buySelectedSupply();
         }
         return;
     }
-    if (contains(x, y, 8, 118, 13, 13)) {
+    if (contains(x, y, 8, 118, 11, 11)) {
         cycleDoctorGrade(-1);
-    } else if (contains(x, y, 22, 118, 179, 13)) {
+    } else if (contains(x, y, 21, 118, 180, 11)) {
         hireSelectedDoctor();
-    } else if (contains(x, y, 204, 118, 13, 13)) {
+    } else if (contains(x, y, 204, 118, 11, 11)) {
         cycleDoctorGrade(1);
-    } else if (contains(x, y, 224, 118, 88, 13)) {
+    } else if (contains(x, y, 224, 118, 88, 11)) {
         if (liveMode_) startLiveSimulation();
         else resolveCurrentTurn();
-    } else if (contains(x, y, 8, 137, 13, 13)) {
+    } else if (contains(x, y, 8, 137, 11, 11)) {
         cycleMachine(-1);
-    } else if (contains(x, y, 22, 137, 162, 13)) {
+    } else if (contains(x, y, 21, 137, 163, 11)) {
         cycleMachine(1);
-    } else if (contains(x, y, 187, 137, 13, 13)) {
+    } else if (contains(x, y, 187, 137, 11, 11)) {
         cycleMachine(1);
-    } else if (contains(x, y, 204, 137, 108, 13)) {
+    } else if (contains(x, y, 204, 137, 108, 11)) {
         upgradeSelectedMachine();
-    } else if (contains(x, y, 8, 156, 13, 13)) {
+    } else if (contains(x, y, 8, 156, 11, 11)) {
         cycleSupply(-1);
-    } else if (contains(x, y, 22, 156, 186, 13)) {
+    } else if (contains(x, y, 21, 156, 187, 11)) {
         cycleSupply(1);
-    } else if (contains(x, y, 211, 156, 13, 13)) {
+    } else if (contains(x, y, 211, 156, 11, 11)) {
         cycleSupply(1);
-    } else if (contains(x, y, 228, 156, 84, 13)) {
-        queueSelectedSupply();
+    } else if (contains(x, y, 228, 156, 84, 11)) {
+        buySelectedSupply();
     }
 }
 
@@ -340,7 +427,8 @@ void GraphicalApp::activateMenuOption(int option) {
     case 0: startNewGame(); break;
     case 1: continueGame(); break;
     case 2: screen_ = Screen::Settings; settingsSelection_ = 0; break;
-    case 3: window_.close(); break;
+    case 3: screen_ = Screen::Statistics; statisticsPage_ = 0; break;
+    case 4: window_.close(); break;
     default: break;
     }
 }
@@ -357,7 +445,20 @@ void GraphicalApp::startNewGame() {
     liveSpeedIndex_ = 1;
     liveReport_.reset();
     livePatients_.clear();
+    dailyTreatedCases_.clear();
+    dailyLostCases_.clear();
     liveElapsed_ = 0.f;
+    showingDaySummary_ = false;
+    daySummaryElapsed_ = 0.f;
+    summaryDay_ = 0;
+    dailyArrivals_ = 0;
+    dailyTreated_ = 0;
+    dailyWaiting_ = 0;
+    dailyRejected_ = 0;
+    dailyLost_ = 0;
+    dailyIncome_ = 0.0;
+    dailyExpenses_ = 0.0;
+    pendingManagementExpenses_ = 0.0;
     notice_.clear();
     saveProgress();
     screen_ = Screen::Game;
@@ -381,6 +482,7 @@ void GraphicalApp::continueGame() {
     liveMode_ = true;
     liveRunning_ = false;
     livePaused_ = false;
+    showingDaySummary_ = false;
     screen_ = Screen::Game;
 }
 
@@ -389,6 +491,7 @@ void GraphicalApp::returnToMenu() {
     liveMode_ = false;
     liveRunning_ = false;
     livePaused_ = false;
+    showingDaySummary_ = false;
     notice_ = simulation_ && !gameFinished_
                   ? "PARTIDA EN PAUSA - CONTINUAR PARA RETOMAR"
                   : std::string{};
@@ -440,7 +543,8 @@ bool GraphicalApp::saveProgress() const {
 }
 
 bool GraphicalApp::hasSavedGame() const {
-    return std::filesystem::exists(savePath_);
+    std::error_code error;
+    return std::filesystem::exists(savePath_, error) && !error;
 }
 
 void GraphicalApp::draw() {
@@ -448,9 +552,10 @@ void GraphicalApp::draw() {
     drawBackground();
     drawHeader();
     switch (screen_) {
-    case Screen::MainMenu: drawMainMenu(); break;
-    case Screen::Settings: drawSettings(); break;
-    case Screen::Game: drawGame(); break;
+        case Screen::MainMenu: drawMainMenu(); break;
+        case Screen::Settings: drawSettings(); break;
+        case Screen::Statistics: drawStatistics(); break;
+        case Screen::Game: drawGame(); break;
     }
     window_.display();
 }
@@ -492,29 +597,106 @@ void GraphicalApp::drawMainMenu() {
     drawPixelText("NURSE", 79, 147, nurseSkyBlue);
 
     const bool canContinue = (simulation_ && !gameFinished_) || hasSavedGame();
-    drawButton(129, 49, 165, 15, "NUEVA PARTIDA", true, menuSelection_ == 0);
-    drawButton(129, 71, 165, 15, "CONTINUAR", canContinue, menuSelection_ == 1);
-    drawButton(129, 93, 165, 15, "CONFIGURACION", true, menuSelection_ == 2);
-    drawButton(129, 115, 165, 15, "SALIR", true, menuSelection_ == 3);
-    drawPixelText("BIENVENIDO A TU HOSPITAL", 129, 143, pale);
-    drawPixelText("CONFIGURA Y OBSERVA", 129, 155, disabled);
+    drawButton(145, 49, 150, 12, "NUEVA PARTIDA", true, menuSelection_ == 0);
+    drawButton(145, 67, 150, 12, "CONTINUAR", canContinue, menuSelection_ == 1);
+    drawButton(145, 85, 150, 12, "CONFIGURACION", true, menuSelection_ == 2);
+    drawButton(145, 103, 150, 12, "ESTADISTICAS", true, menuSelection_ == 3);
+    drawButton(145, 121, 150, 12, "SALIR", true, menuSelection_ == 4);
+    drawPixelText("BIENVENIDO A TU HOSPITAL", 129, 145, pale);
+    drawPixelText("CONFIGURA Y OBSERVA", 129, 157, disabled);
     if (!notice_.empty()) drawPixelText(notice_, 8, 169, pale);
 }
 
 void GraphicalApp::drawSettings() {
     drawPixelText("CONFIGURACION", 82, 40, white, 2);
     drawPixelText("RESOLUCION PIXEL-PERFECT", 80, 58, pale);
-    drawButton(88, 75, 24, 14, "<", true, settingsSelection_ == 0);
-    drawButton(116, 75, 94, 14,
+    drawButton(88, 75, 24, 12, "<", true, settingsSelection_ == 0);
+    drawButton(116, 75, 94, 12,
                std::string(windowLabels[settings_.resolutionIndex]), true,
                settingsSelection_ == 0);
-    drawButton(214, 75, 24, 14, ">", true, settingsSelection_ == 0);
-    drawButton(94, 102, 152, 14,
+    drawButton(214, 75, 24, 12, ">", true, settingsSelection_ == 0);
+    drawButton(94, 102, 152, 12,
                settings_.fullscreen ? "PANTALLA: COMPLETA" : "PANTALLA: VENTANA",
                true, settingsSelection_ == 1);
-    drawButton(105, 132, 110, 14, "VOLVER", true, settingsSelection_ == 2);
+    drawButton(105, 132, 110, 12, "VOLVER", true, settingsSelection_ == 2);
     drawPixelText("ESCALA ENTERA PARA CONSERVAR PIXELES", 43, 160, pale);
     if (!notice_.empty()) drawPixelText(notice_, 8, 169, pale);
+}
+
+void GraphicalApp::drawStatistics() {
+    std::size_t treated = 0;
+    std::size_t rejected = 0;
+    std::size_t lost = 0;
+    for (const int key : patientRecordOrder_) {
+        std::istringstream record(patientHistory_.at(key));
+        std::string name;
+        std::string outcome;
+        int day = 0;
+        int shift = 0;
+        std::string triage;
+        std::string injuries;
+        int patientId = 0;
+        if (!(record >> std::quoted(name) >> std::quoted(outcome) >> day >>
+              shift >> std::quoted(triage) >> std::quoted(injuries) >>
+              patientId)) {
+            continue;
+        }
+        if (outcome == "ATENDIDO") ++treated;
+        else if (outcome == "RECHAZADO") ++rejected;
+        else if (outcome == "MORGUE") ++lost;
+    }
+
+    drawPixelText("REGISTRO DEL HOSPITAL", 62, 38, white, 2);
+    drawPixelText("CASOS " + std::to_string(patientRecordOrder_.size()) +
+                      "  ATENDIDOS " + std::to_string(treated),
+                  24, 55, sf::Color(141, 213, 255));
+    drawPixelText("RECHAZADOS " + std::to_string(rejected) +
+                      "  MORGUE " + std::to_string(lost),
+                  24, 66, sf::Color(255, 177, 193));
+    drawPixelText("PACIENTE / RESULTADO / TRIAJE Y LESIONES",
+                  15, 79, pale);
+
+    constexpr int recordsPerPage = 3;
+    const int lastIndex = static_cast<int>(patientRecordOrder_.size()) - 1 -
+                          statisticsPage_ * recordsPerPage;
+    for (int row = 0; row < recordsPerPage; ++row) {
+        const int index = lastIndex - row;
+        if (index < 0) break;
+        const int key = patientRecordOrder_[static_cast<std::size_t>(index)];
+        std::istringstream record(patientHistory_.at(key));
+        std::string name;
+        std::string outcome;
+        int day = 0;
+        int shift = 0;
+        std::string triage;
+        std::string injuries;
+        int patientId = 0;
+        if (!(record >> std::quoted(name) >> std::quoted(outcome) >> day >>
+              shift >> std::quoted(triage) >> std::quoted(injuries) >>
+              patientId)) {
+            continue;
+        }
+        if (name.size() > 8) name.resize(8);
+        const float y = 92.f + row * 20.f;
+        drawPixelText("#" + std::to_string(patientId) + " " + name + " " +
+                          outcome + " D" + std::to_string(day) + "T" +
+                          std::to_string(shift),
+                      17, y, outcome == "MORGUE" ? sf::Color(255, 142, 164)
+                                                 : white);
+        drawPixelText("TRIAJE " + triage + "  " + injuries, 25, y + 9, pale);
+    }
+    const int pageCount = static_cast<int>(
+        (patientRecordOrder_.size() + recordsPerPage - 1) / recordsPerPage);
+    drawButton(8, 150, 78, 12, "ANTERIOR", statisticsPage_ > 0,
+               statisticsPage_ > 0);
+    drawButton(92, 150, 78, 12, "SIGUIENTE",
+               statisticsPage_ + 1 < pageCount,
+               statisticsPage_ + 1 < pageCount);
+    drawButton(234, 150, 78, 12, "VOLVER", true, true);
+    if (patientRecordOrder_.empty()) {
+        drawPixelText("AUN NO HAY CASOS REGISTRADOS", 56, 112, pale);
+    }
+    drawPixelText("ESC: VOLVER", 117, 173, pale);
 }
 
 void GraphicalApp::drawGame() {
@@ -560,7 +742,7 @@ void GraphicalApp::drawGame() {
                       8, 43, sf::Color(255, 200, 115));
     }
 
-    if (gameFinished_) {
+    if (gameFinished_ && !showingDaySummary_) {
         drawRect(21, 55, 278, 72, panel);
         drawPixelText("HOSPITAL CERRADO", 75, 67, red, 2);
         drawPixelText("LA REPUTACION LLEGO A CERO", 63, 91, white);
@@ -581,8 +763,95 @@ void GraphicalApp::drawGame() {
                                          : liveSpeedIndex_ == 1 ? "1X"
                                                                 : "2X";
         drawButton(223, 32, 43, 14, speedLabel, true, true);
-        drawButton(273, 32, 39, 14, livePaused_ ? "SEGUIR" : "PAUSA",
+        drawButton(273, 32, 39, 14,
+                   showingDaySummary_ || livePaused_ ? "SEGUIR" : "PAUSA",
                    true, livePaused_);
+        if (showingDaySummary_) {
+            drawRect(10, 51, 300, 52, sf::Color(12, 24, 38));
+            drawRect(10, 51, 300, 1, sf::Color(118, 210, 223));
+            drawPixelText("RESUMEN DIA " + std::to_string(summaryDay_),
+                          16, 54, white);
+            drawPixelText("LLEGARON " + std::to_string(dailyArrivals_) +
+                              " ATENDIDOS " + std::to_string(dailyTreated_),
+                          16, 65, sf::Color(141, 213, 255));
+            drawPixelText("RECHAZADOS " + std::to_string(dailyRejected_) +
+                              " ESPERA " + std::to_string(dailyWaiting_),
+                          16, 75, sf::Color(255, 200, 115));
+            drawPixelText("MORGUE " + std::to_string(dailyLost_) +
+                              " INGRESOS $" +
+                              std::to_string(static_cast<int>(dailyIncome_)) +
+                              " GASTOS $" +
+                              std::to_string(static_cast<int>(dailyExpenses_)),
+                          16, 85, sf::Color(255, 142, 164));
+            if (gameFinished_) {
+                drawButton(102, 136, 116, 12, "VER CIERRE", true, true);
+                drawPixelText("ENTER/SEGUIR: VER CIERRE", 78, 165, pale);
+                return;
+            }
+
+            const core::Resources& resources = simulation_->getResources();
+            const auto& staff = simulation_->getStaff();
+            selectedStaffIndex_ %= staff.size();
+            const core::StaffMember& selectedStaff =
+                staff[selectedStaffIndex_];
+            const int staffCost = simulation_->upgradeCost(selectedStaff.getId());
+            const int doctorCost = simulation_->hireCost(
+                core::StaffRole::Doctor, doctorGrades[selectedDoctorGrade_]);
+            const int machineLevel =
+                resources.getmachine(machineTypes[selectedMachine_]);
+            const int machineCost =
+                simulation_->machineUpgradeCost(machineTypes[selectedMachine_]);
+            const core::SupplyType supply = supplyTypes[selectedSupply_];
+            const int supplyCost = simulation::Simulation::supplyPrice(supply);
+
+            drawButton(8, 108, 11, 11, "<", true, false);
+            drawButton(21, 108, 180, 11,
+                       "PERSONAL #" + std::to_string(selectedStaff.getId()) +
+                           " NIV " + std::to_string(selectedStaff.getLevel()),
+                       true, false);
+            drawButton(204, 108, 11, 11, ">", true, false);
+            drawButton(224, 108, 88, 11,
+                       staffCost > 0 ? "SUBIR $" + std::to_string(staffCost)
+                                     : "NIVEL MAX",
+                       staffCost > 0 && simulation_->getFunds() >= staffCost,
+                       false);
+            drawButton(8, 121, 11, 11, "<", true, false);
+            drawButton(21, 121, 180, 11,
+                       std::string(doctorGradeLabels[selectedDoctorGrade_]) +
+                            " $" + std::to_string(doctorCost),
+                       simulation_->getFunds() >= doctorCost, false);
+            drawButton(204, 121, 11, 11, ">", true, false);
+            drawButton(8, 134, 11, 11, "<", true, false);
+            drawButton(21, 134, 163, 11,
+                       std::string(machineLabels[selectedMachine_]) + " NIV " +
+                            std::to_string(machineLevel),
+                       true, false);
+            drawButton(187, 134, 11, 11, ">", true, false);
+            drawButton(204, 134, 108, 11,
+                       machineCost > 0 ? "MEJORAR $" +
+                                              std::to_string(machineCost)
+                                       : "MAXIMO",
+                       machineCost > 0 &&
+                           simulation_->getFunds() >= machineCost,
+                       false);
+            drawButton(8, 147, 11, 11, "<", true, false);
+            drawButton(21, 147, 187, 11,
+                       std::string(supplyLabels[selectedSupply_]) + " " +
+                            std::to_string(resources.getsupply(supply)),
+                       true, false);
+            drawButton(211, 147, 11, 11, ">", true, false);
+            drawButton(228, 147, 84, 11,
+                       "COMPRAR $" + std::to_string(supplyCost),
+                       simulation_->getFunds() >= supplyCost &&
+                           resources.canStoreSupply(1),
+                       false);
+            drawPixelText("ENTER/SEGUIR: DIA SIGUIENTE  STOCK " +
+                              std::to_string(resources.getStorageUsed()) +
+                              "/" + std::to_string(resources.getStorageCapacity()),
+                          16, 165, pale);
+            if (!notice_.empty()) drawPixelText(notice_, 8, 173, pale);
+            return;
+        }
         if (liveReport_) {
             drawPixelText("ATENDIDOS " +
                               std::to_string(liveReport_->treatedPatientIds.size()) +
@@ -603,7 +872,11 @@ void GraphicalApp::drawGame() {
                            48, 177, pale);
         return;
     }
-    drawHospitalScene(animationClock_.getElapsedTime().asSeconds());
+    if (liveMode_) {
+        drawLiveHospitalScene(animationClock_.getElapsedTime().asSeconds());
+    } else {
+        drawHospitalScene(animationClock_.getElapsedTime().asSeconds());
+    }
     if (preview_) {
         drawPixelText(eventLabel(preview_->event.type), 8, 51,
                       preview_->event.type == simulation::EventType::Routine
@@ -619,62 +892,47 @@ void GraphicalApp::drawGame() {
         core::StaffRole::Doctor, doctorGrades[selectedDoctorGrade_]);
     const int machineCost =
         simulation_->machineUpgradeCost(machineTypes[selectedMachine_]);
-    int pendingSupplyCost = 0;
-    int pendingSupplyCount = 0;
-    for (const simulation::PurchaseOrder& order : plan_.purchases) {
-        pendingSupplyCost += simulation::Simulation::supplyPrice(order.supply) *
-                             order.quantity;
-        pendingSupplyCount += order.quantity;
-    }
 
     drawPixelText("EQUIPO", 8, 108, sf::Color(103, 225, 242));
     drawPixelText("ALMACEN " + std::to_string(resources.getStorageUsed()) +
                       "/" + std::to_string(resources.getStorageCapacity()),
                   205, 108, pale);
-    drawButton(8, 118, 13, 13, "<", true, false);
-    drawButton(22, 118, 179, 13,
-               std::string(doctorGradeLabels[selectedDoctorGrade_]) + " $" +
-                   std::to_string(doctorCost),
-               simulation_->getFunds() - pendingSupplyCost >= doctorCost, false);
-    drawButton(204, 118, 13, 13, ">", true, false);
-    drawButton(224, 118, 88, 13,
+    drawButton(8, 118, 11, 11, "<", true, false);
+    drawButton(21, 118, 180, 11,
+                std::string(doctorGradeLabels[selectedDoctorGrade_]) + " $" +
+                    std::to_string(doctorCost),
+                simulation_->getFunds() >= doctorCost, false);
+    drawButton(204, 118, 11, 11, ">", true, false);
+    drawButton(224, 118, 88, 11,
                liveMode_ ? "INICIAR" : "RESOLVER", true, true);
 
     const int machineLevel = resources.getmachine(machineTypes[selectedMachine_]);
     const std::string machineAction = machineLevel == 0 ? "INSTALAR $"
                                                          : "MEJORAR $";
-    drawButton(8, 137, 13, 13, "<", true, false);
-    drawButton(22, 137, 162, 13,
+    drawButton(8, 137, 11, 11, "<", true, false);
+    drawButton(21, 137, 163, 11,
                std::string(machineLabels[selectedMachine_]) + " NIV " +
                    std::to_string(machineLevel), true, false);
-    drawButton(187, 137, 13, 13, ">", true, false);
-    drawButton(204, 137, 108, 13,
+    drawButton(187, 137, 11, 11, ">", true, false);
+    drawButton(204, 137, 108, 11,
                machineCost > 0 ? machineAction + std::to_string(machineCost)
                                : "NIVEL MAXIMO",
-               machineCost > 0 &&
-                   simulation_->getFunds() - pendingSupplyCost >= machineCost,
-               false);
+                machineCost > 0 &&
+                    simulation_->getFunds() >= machineCost,
+                false);
 
     const core::SupplyType supply = supplyTypes[selectedSupply_];
     const int availableSupply = resources.getsupply(supply);
-    const int queuedSupply = [&] {
-        int count = 0;
-        for (const simulation::PurchaseOrder& order : plan_.purchases) {
-            if (order.supply == supply) count += order.quantity;
-        }
-        return count;
-    }();
     const int supplyCost = simulation::Simulation::supplyPrice(supply);
-    drawButton(8, 156, 13, 13, "<", true, false);
-    drawButton(22, 156, 186, 13,
+    drawButton(8, 156, 11, 11, "<", true, false);
+    drawButton(21, 156, 187, 11,
                std::string(supplyLabels[selectedSupply_]) + " " +
-                   std::to_string(availableSupply) + " +" +
-                   std::to_string(queuedSupply), true, false);
-    drawButton(211, 156, 13, 13, ">", true, false);
-    drawButton(228, 156, 84, 13,
+                    std::to_string(availableSupply), true, false);
+    drawButton(211, 156, 11, 11, ">", true, false);
+    drawButton(228, 156, 84, 11,
                "COMPRAR $" + std::to_string(supplyCost),
-               simulation_->getFunds() - pendingSupplyCost >= supplyCost &&
-                   resources.canStoreSupply(pendingSupplyCount + 1),
+                simulation_->getFunds() >= supplyCost &&
+                    resources.canStoreSupply(1),
                false);
     const std::string status = notice_.empty()
                                    ? (liveMode_
@@ -685,59 +943,133 @@ void GraphicalApp::drawGame() {
 }
 
 void GraphicalApp::drawLiveHospitalScene(float animationTime) {
-    drawRect(8, 72, 75, 86, sf::Color(21, 76, 91));
-    drawRect(86, 72, 148, 86, sf::Color(33, 73, 91));
-    drawRect(237, 72, 75, 86, sf::Color(48, 38, 57));
-    drawRect(8, 72, 75, 1, sf::Color(94, 225, 233));
-    drawRect(86, 72, 148, 1, sf::Color(91, 192, 246));
-    drawRect(237, 72, 75, 1, sf::Color(241, 118, 153));
-    drawPixelText("ESPERA", 19, 77, sf::Color(140, 238, 235));
-    drawPixelText("CONSULTA", 111, 77, sf::Color(141, 213, 255));
-    drawPixelText("SALIDA", 253, 77, sf::Color(255, 177, 193));
-    for (int tile = 0; tile < 4; ++tile) {
-        drawRect(12 + tile * 17, 96, 14, 58,
-                 tile % 2 == 0 ? sf::Color(28, 95, 108)
-                               : sf::Color(25, 85, 101));
-    }
-    drawRect(94, 99, 56, 36, sf::Color(22, 52, 70));
-    drawRect(99, 120, 43, 9, sf::Color(121, 169, 186));
-    drawRect(103, 114, 10, 8, sf::Color(180, 224, 229));
-    drawRect(100, 130, 42, 3, sf::Color(180, 224, 229));
-    drawRect(157, 94, 69, 58, sf::Color(15, 39, 53));
-    drawRect(246, 100, 55, 49, sf::Color(35, 29, 46));
-    drawRect(258, 118, 29, 23, sf::Color(24, 87, 74));
-    drawRect(268, 123, 8, 2, sf::Color(118, 245, 168));
-    drawRect(271, 120, 2, 8, sf::Color(118, 245, 168));
-    drawPixelText("ALTA", 260, 143, sf::Color(118, 245, 168));
-    drawRect(293, 118, 12, 23, sf::Color(113, 43, 61));
-    drawRect(296, 123, 7, 2, sf::Color(255, 114, 141));
-    drawRect(299, 120, 2, 8, sf::Color(255, 114, 141));
+    const sf::Color wall(17, 27, 40);
+    const sf::Color floorA(30, 43, 57);
+    const sf::Color floorB(27, 39, 53);
+    const sf::Color intake(117, 76, 48);
+    const sf::Color room(34, 91, 139);
+    const sf::Color discharge(35, 105, 73);
+    const sf::Color morgue(70, 47, 61);
 
-    int doctorCount = 0;
-    int doctorLevel = 1;
-    int nurseCount = 0;
-    for (const core::StaffMember& member : simulation_->getStaff()) {
-        if (member.getRole() == core::StaffRole::Doctor) {
-            ++doctorCount;
-            doctorLevel = std::max(doctorLevel, member.getEffectiveLevel());
-        } else {
-            ++nurseCount;
+    // Departments and their corridor follow the user's floor-plan sketch.
+    drawRect(7, 61, 72, 101, wall);
+    drawRect(10, 64, 66, 95, intake);
+    drawRect(82, 61, 153, 101, wall);
+    drawRect(85, 64, 147, 95, room);
+    drawRect(238, 61, 74, 49, wall);
+    drawRect(241, 64, 68, 43, discharge);
+    drawRect(238, 113, 74, 49, wall);
+    drawRect(241, 116, 68, 43, morgue);
+    drawRect(238, 84, 7, 13, discharge);
+    drawRect(238, 122, 7, 13, morgue);
+
+    for (int row = 0; row < 5; ++row) {
+        for (int column = 0; column < 4; ++column) {
+            const sf::Color tile = (row + column) % 2 == 0 ? floorA : floorB;
+            drawRect(12 + column * 16, 83 + row * 15, 14, 13, tile);
         }
     }
-    for (int index = 0; index < std::min(2, doctorCount); ++index) {
-        const float bob = std::sin(animationTime * 3.f + index) * 1.2f;
-        drawDoctorSprite(170.f + index * 26.f, 111.f + bob, doctorLevel);
-    }
-    if (nurseCount > 0) drawNurseSprite(214.f, 126.f);
+    drawPixelText("ADMISION", 17, 67, sf::Color(255, 211, 160));
+    drawPixelText("ENTRADA", 18, 148, sf::Color(255, 211, 160));
+    drawRect(72, 99, 13, 23, sf::Color(181, 126, 76));
+    drawRect(77, 101, 4, 18, sf::Color(219, 177, 122));
 
-    const std::size_t visible = std::min<std::size_t>(6, livePatients_.size());
-    for (std::size_t index = 0; index < visible; ++index) {
+    // Warm waiting seats in admissions.
+    for (int seat = 0; seat < 3; ++seat) {
+        const float y = 87.f + seat * 19.f;
+        drawRect(18, y + 7, 37, 3, sf::Color(89, 54, 38));
+        drawRect(20, y, 33, 7, sf::Color(174, 120, 72));
+        drawRect(21, y + 10, 2, 6, sf::Color(70, 51, 41));
+        drawRect(50, y + 10, 2, 6, sf::Color(70, 51, 41));
+    }
+
+    drawPixelText("HABITACIONES", 123, 67, sf::Color(166, 221, 255));
+    // Three open examination rooms, with beds and monitors.
+    for (int bay = 0; bay < 3; ++bay) {
+        const float x = 89.f + bay * 47.f;
+        drawRect(x, 77, 43, 75, sf::Color(39, 102, 150));
+        drawRect(x, 77, 1, 75, sf::Color(86, 158, 200));
+        drawRect(x + 42, 77, 1, 75, sf::Color(86, 158, 200));
+        drawRect(x + 4, 92, 29, 12, sf::Color(173, 201, 213));
+        drawRect(x + 6, 88, 9, 6, sf::Color(224, 235, 234));
+        drawRect(x + 4, 104, 2, 12, sf::Color(26, 51, 70));
+        drawRect(x + 31, 104, 2, 12, sf::Color(26, 51, 70));
+        drawRect(x + 34, 81, 6, 9, sf::Color(18, 41, 58));
+        drawRect(x + 35, 82, 4, 2,
+                 std::sin(animationTime * 5.f + bay) > 0.f
+                     ? sf::Color(110, 238, 192)
+                     : sf::Color(48, 115, 126));
+        drawRect(x + 35, 86, 4, 1, sf::Color(111, 167, 194));
+    }
+
+    // Corridor connects intake to treatment, then splits to discharge/morgue.
+    drawRect(77, 108, 169, 13, sf::Color(56, 66, 76));
+    for (int dash = 0; dash < 9; ++dash) {
+        drawRect(82 + dash * 18, 114, 9, 1, sf::Color(106, 116, 122));
+    }
+    drawRect(229, 104, 14, 10, discharge);
+    drawRect(229, 120, 14, 10, morgue);
+    drawPixelText("ALTA", 258, 67, sf::Color(164, 246, 187));
+    drawPixelText("MORGUE", 250, 119, sf::Color(255, 179, 196));
+    drawRect(250, 82, 49, 12, sf::Color(31, 79, 59));
+    drawRect(254, 79, 7, 6, sf::Color(109, 145, 98));
+    drawRect(266, 84, 27, 3, sf::Color(105, 188, 130));
+    drawRect(249, 135, 50, 14, sf::Color(49, 35, 47));
+    drawRect(252, 132, 9, 7, sf::Color(101, 75, 80));
+
+    int doctorIndex = 0;
+    int nurseIndex = 0;
+    for (const core::StaffMember& member : simulation_->getStaff()) {
+        const float bob = std::sin(animationTime * 3.2f +
+                                   member.getId() * 0.9f) * 1.2f;
+        if (member.getRole() == core::StaffRole::Doctor) {
+            const float x = 102.f + (doctorIndex % 3) * 47.f;
+            const float y = 119.f + (doctorIndex / 3) * 18.f + bob;
+            drawDoctorSprite(x, y, member.getEffectiveLevel());
+            ++doctorIndex;
+        } else {
+            const float x = 117.f + (nurseIndex % 3) * 47.f;
+            const float y = 130.f - (nurseIndex / 3) * 14.f + bob;
+            drawNurseSprite(x, y);
+            ++nurseIndex;
+        }
+    }
+
+    // Patients discharged in earlier shifts wait in the green lounge until
+    // the day summary, while previous deaths remain visible in the morgue.
+    for (std::size_t index = 0;
+         index < std::min<std::size_t>(6, dailyTreatedCases_.size()); ++index) {
+        const int id = dailyTreatedCases_[index].patient.getid();
+        const bool inCurrentShift = std::any_of(
+            livePatients_.begin(), livePatients_.end(),
+            [id](const simulation::PatientCase& patient) {
+                return patient.patient.getid() == id;
+            });
+        if (!showingDaySummary_ && inCurrentShift) continue;
+        const float x = 246.f + static_cast<float>(index % 3) * 19.f;
+        const float y = 77.f + static_cast<float>(index / 3) * 17.f;
+        drawPatientSprite(x, y, sf::Color(133, 224, 164),
+                          animationTime + static_cast<float>(index), false);
+    }
+    for (std::size_t index = 0;
+         index < std::min<std::size_t>(4, dailyLostCases_.size()); ++index) {
+        const int id = dailyLostCases_[index].patient.getid();
+        const bool inCurrentShift = std::any_of(
+            livePatients_.begin(), livePatients_.end(),
+            [id](const simulation::PatientCase& patient) {
+                return patient.patient.getid() == id;
+            });
+        if (!showingDaySummary_ && inCurrentShift) continue;
+        const float x = 246.f + static_cast<float>(index % 2) * 29.f;
+        const float y = 137.f + static_cast<float>(index / 2) * 12.f;
+        drawStretcherSprite(x, y);
+    }
+
+    const float phaseTime = liveReport_ ? liveElapsed_ - 2.2f : liveElapsed_;
+    for (std::size_t index = 0;
+         index < std::min<std::size_t>(8, livePatients_.size()); ++index) {
         const simulation::PatientCase& patient = livePatients_[index];
         const int id = patient.patient.getid();
-        const float patientTime = liveElapsed_ - 1.7f -
-                                  static_cast<float>(index) * 0.78f;
-        float x = 16.f + static_cast<float>(index % 3) * 18.f;
-        float y = 105.f + static_cast<float>(index % 3) * 15.f;
         const bool treated = liveReport_ &&
             std::find(liveReport_->treatedPatientIds.begin(),
                       liveReport_->treatedPatientIds.end(), id) !=
@@ -746,43 +1078,133 @@ void GraphicalApp::drawLiveHospitalScene(float animationTime) {
             std::find(liveReport_->lostPatientIds.begin(),
                       liveReport_->lostPatientIds.end(), id) !=
                 liveReport_->lostPatientIds.end();
-        if (patientTime >= 0.f && patientTime < 1.5f) {
-            const float progress = patientTime / 1.5f;
-            x = 12.f + progress * 76.f;
-            y = 103.f + static_cast<float>(index % 3) * 17.f;
-        } else if (patientTime < 4.1f) {
-            x = 102.f + static_cast<float>(index % 2) * 36.f;
-            y = 106.f + static_cast<float>(index % 3) * 15.f;
-        } else if (treated) {
-            const float progress = std::clamp((patientTime - 4.1f) / 2.f,
+        if (showingDaySummary_ && (treated || lost)) continue;
+        const float stagger = static_cast<float>(index) * 0.28f;
+        const float roomX = 96.f + static_cast<float>(index % 3) * 47.f;
+        const float roomY = 84.f + static_cast<float>(index / 3) * 20.f;
+        float x = 18.f + static_cast<float>(index % 3) * 15.f;
+        float y = 124.f + static_cast<float>(index / 3) * 13.f;
+        bool walking = false;
+        bool carried = false;
+
+        if (!liveReport_) {
+            const float progress = std::clamp((liveElapsed_ - stagger) / 1.7f,
                                               0.f, 1.f);
-            x = 171.f + progress * 105.f;
-            y = 105.f + static_cast<float>(index % 3) * 16.f;
+            const float eased = progress * progress * (3.f - 2.f * progress);
+            x = 19.f + (roomX - 19.f) * eased;
+            y = 128.f + (roomY - 128.f) * eased;
+            walking = progress > 0.f && progress < 1.f;
+        } else if (treated) {
+            const float treatmentTime = phaseTime - stagger;
+            if (treatmentTime < 2.8f) {
+                x = roomX;
+                y = roomY + std::sin(animationTime * 3.f + index) * 0.5f;
+            } else {
+                const float progress =
+                    std::clamp((treatmentTime - 2.8f) / 2.f, 0.f, 1.f);
+                if (progress < 0.58f) {
+                    const float corridorProgress = progress / 0.58f;
+                    const float eased = corridorProgress * corridorProgress *
+                                        (3.f - 2.f * corridorProgress);
+                    x = roomX + (224.f - roomX) * eased;
+                    y = roomY + (112.f - roomY) * eased;
+                } else {
+                    const float exitProgress = (progress - 0.58f) / 0.42f;
+                    const float eased = exitProgress * exitProgress *
+                                        (3.f - 2.f * exitProgress);
+                    x = 224.f + (252.f - 224.f) * eased;
+                    y = 112.f + (82.f - 112.f) * eased;
+                }
+                walking = progress > 0.f && progress < 1.f;
+            }
         } else if (lost) {
-            x = 282.f;
-            y = 119.f;
+            const float transferTime = phaseTime - stagger;
+            if (transferTime < 2.8f) {
+                x = roomX;
+                y = roomY;
+            } else {
+                const float progress =
+                    std::clamp((transferTime - 2.8f) / 2.f, 0.f, 1.f);
+                const float eased = progress * progress * (3.f - 2.f * progress);
+                x = roomX + (259.f - roomX) * eased;
+                y = roomY + (137.f - roomY) * eased;
+                carried = true;
+            }
         } else {
-            x = 103.f + static_cast<float>(index % 2) * 28.f;
-            y = 108.f + static_cast<float>(index % 3) * 15.f;
+            // Cases still waiting stay in admissions, rather than vanishing.
+            x = 18.f + static_cast<float>(index % 3) * 15.f;
+            y = 124.f + static_cast<float>(index / 3) * 13.f;
+            if (!liveReport_ && liveElapsed_ > stagger) {
+                const float progress =
+                    std::clamp((liveElapsed_ - stagger) / 1.7f, 0.f, 1.f);
+                const float eased = progress * progress * (3.f - 2.f * progress);
+                x = 19.f + (roomX - 19.f) * eased;
+                y = 128.f + (roomY - 128.f) * eased;
+                walking = progress > 0.f && progress < 1.f;
+            }
         }
-        drawPatientSprite(x, y, triageColor(patient.getTriageColor()));
+        if (carried) {
+            drawStretcherSprite(x, y);
+        } else {
+            drawPatientSprite(x, y,
+                              treated ? sf::Color(133, 224, 164)
+                                      : triageColor(patient.getTriageColor()),
+                              animationTime + static_cast<float>(index), walking);
+        }
     }
-    drawPixelText(std::to_string(livePatients_.size()), 63, 145,
-                  sf::Color(223, 249, 237));
-    drawPixelText("CAMAS", 105, 145, sf::Color(141, 213, 255));
+
+    drawPixelText("ESPERA " +
+                      std::to_string(livePatients_.size() -
+                          std::min(livePatients_.size(),
+                                   liveReport_ ? liveReport_->treatedPatientIds.size() +
+                                                     liveReport_->lostPatientIds.size()
+                                               : std::size_t{0})),
+                  16, 151, sf::Color(255, 222, 174));
+    drawPixelText("VIVOS " + std::to_string(dailyTreatedCases_.size()),
+                  250, 96, sf::Color(164, 246, 187));
+}
+
+void GraphicalApp::drawStretcherSprite(float x, float y) {
+    drawRect(x + 1, y + 5, 25, 3, sf::Color(208, 218, 216));
+    drawRect(x + 2, y + 2, 12, 5, sf::Color(225, 184, 158));
+    drawRect(x + 13, y + 4, 11, 4, sf::Color(104, 126, 141));
+    drawRect(x + 4, y + 8, 2, 5, sf::Color(33, 42, 54));
+    drawRect(x + 21, y + 8, 2, 5, sf::Color(33, 42, 54));
+    drawRect(x + 3, y + 13, 4, 2, sf::Color(224, 185, 145));
+    drawRect(x + 7, y + 13, 2, 2, sf::Color(35, 45, 55));
+    drawRect(x + 24, y + 2, 7, 5, skin);
+    drawRect(x + 23, y + 7, 8, 6, nurseSkyBlue);
+    const float step = std::sin(animationClock_.getElapsedTime().asSeconds() * 12.f);
+    drawRect(x + 24, y + 13 + (step > 0.f ? 1.f : 0.f), 3, 4,
+             sf::Color(33, 63, 91));
+    drawRect(x + 28, y + 13 + (step < 0.f ? 1.f : 0.f), 3, 4,
+             sf::Color(33, 63, 91));
 }
 
 void GraphicalApp::updateLiveSimulation(float deltaSeconds) {
-    if (!liveRunning_ || livePaused_ || gameFinished_) return;
-    liveElapsed_ += deltaSeconds * liveSpeeds[liveSpeedIndex_];
+    if (!liveRunning_ || livePaused_) return;
+    const float simulationDelta =
+        deltaSeconds * liveSpeeds[liveSpeedIndex_];
+    if (showingDaySummary_) {
+        daySummaryElapsed_ += simulationDelta;
+        if (daySummaryElapsed_ >= 10.f) continueAfterDaySummary();
+        return;
+    }
+    if (gameFinished_) return;
+    liveElapsed_ += simulationDelta;
     if (!liveReport_ && liveElapsed_ >= 2.2f) {
         resolveLiveTurn();
     } else if (liveReport_ && liveElapsed_ >= 9.5f) {
-        liveReport_.reset();
-        liveElapsed_ = 0.f;
-        beginCurrentTurn();
-        livePatients_ = preview_ ? preview_->patients
-                                 : std::vector<simulation::PatientCase>{};
+        if (liveReport_->shift == 2) {
+            showingDaySummary_ = true;
+            daySummaryElapsed_ = 0.f;
+        } else {
+            liveReport_.reset();
+            liveElapsed_ = 0.f;
+            beginCurrentTurn();
+            livePatients_ = preview_ ? preview_->patients
+                                     : std::vector<simulation::PatientCase>{};
+        }
     }
 }
 
@@ -795,6 +1217,8 @@ void GraphicalApp::startLiveSimulation() {
     liveMode_ = true;
     liveRunning_ = true;
     livePaused_ = false;
+    dailyExpenses_ += pendingManagementExpenses_;
+    pendingManagementExpenses_ = 0.0;
     liveElapsed_ = 0.f;
     livePatients_ = preview_->patients;
     liveReport_.reset();
@@ -806,11 +1230,77 @@ void GraphicalApp::cycleLiveSpeed(int direction) {
     liveSpeedIndex_ = (liveSpeedIndex_ + direction + count) % count;
 }
 
+void GraphicalApp::continueAfterDaySummary() {
+    showingDaySummary_ = false;
+    daySummaryElapsed_ = 0.f;
+    if (gameFinished_) {
+        liveRunning_ = false;
+        return;
+    }
+    dailyArrivals_ = 0;
+    dailyTreated_ = 0;
+    dailyWaiting_ = 0;
+    dailyRejected_ = 0;
+    dailyLost_ = 0;
+    dailyIncome_ = 0.0;
+    dailyExpenses_ = pendingManagementExpenses_;
+    pendingManagementExpenses_ = 0.0;
+    liveReport_.reset();
+    liveElapsed_ = 0.f;
+    beginCurrentTurn();
+    livePatients_ = preview_ ? preview_->patients
+                             : std::vector<simulation::PatientCase>{};
+}
+
 void GraphicalApp::resolveLiveTurn() {
     if (!simulation_ || !preview_ || gameFinished_) return;
     livePatients_ = preview_->patients;
+    if (preview_->shift == 2) {
+        plan_.rejectUnservedPatients = true;
+    }
     liveReport_ = simulation_->resolveTurn(plan_);
     lastReport_ = liveReport_;
+    summaryDay_ = liveReport_->day;
+    dailyArrivals_ += liveReport_->newArrivals;
+    dailyTreated_ += static_cast<int>(liveReport_->treatedPatientIds.size());
+    dailyWaiting_ = static_cast<int>(liveReport_->waitingPatientIds.size());
+    dailyRejected_ += static_cast<int>(liveReport_->rejectedPatientIds.size());
+    dailyLost_ += static_cast<int>(liveReport_->lostPatientIds.size());
+    dailyIncome_ += liveReport_->income;
+    dailyExpenses_ += liveReport_->expenses;
+    for (const simulation::PatientCase& patient : preview_->patients) {
+        if (std::find(liveReport_->treatedPatientIds.begin(),
+                      liveReport_->treatedPatientIds.end(),
+                      patient.patient.getid()) !=
+            liveReport_->treatedPatientIds.end()) {
+            dailyTreatedCases_.push_back(patient);
+            recordPatientOutcome(patient, "ATENDIDO", liveReport_->day,
+                                 liveReport_->shift);
+        } else if (std::find(liveReport_->rejectedPatientIds.begin(),
+                             liveReport_->rejectedPatientIds.end(),
+                             patient.patient.getid()) !=
+                   liveReport_->rejectedPatientIds.end()) {
+            recordPatientOutcome(patient, "RECHAZADO", liveReport_->day,
+                                 liveReport_->shift);
+        } else if (std::find(liveReport_->lostPatientIds.begin(),
+                             liveReport_->lostPatientIds.end(),
+                             patient.patient.getid()) !=
+                   liveReport_->lostPatientIds.end()) {
+            const auto lostCase = std::find_if(
+                liveReport_->lostPatients.begin(), liveReport_->lostPatients.end(),
+                [&patient](const simulation::PatientCase& lost) {
+                    return lost.patient.getid() == patient.patient.getid();
+                });
+            recordPatientOutcome(lostCase == liveReport_->lostPatients.end()
+                                     ? patient
+                                     : *lostCase,
+                                 "MORGUE", liveReport_->day,
+                                 liveReport_->shift);
+        }
+    }
+    dailyLostCases_.insert(dailyLostCases_.end(),
+                           liveReport_->lostPatients.begin(),
+                           liveReport_->lostPatients.end());
     preview_.reset();
     plan_ = {};
     if (simulation_->isGameOver()) {
@@ -818,6 +1308,10 @@ void GraphicalApp::resolveLiveTurn() {
         std::error_code ignored;
         std::filesystem::remove(savePath_, ignored);
         notice_ = "HOSPITAL CERRADO";
+        if (liveReport_->shift == 2) {
+            showingDaySummary_ = true;
+            daySummaryElapsed_ = 0.f;
+        }
         return;
     }
     if (!saveProgress()) {
@@ -827,31 +1321,41 @@ void GraphicalApp::resolveLiveTurn() {
 
 void GraphicalApp::startAmbientMusic() {
 #ifdef EM_TYCOON_WITH_AUDIO
-    constexpr unsigned int sampleRate = 22050;
-    constexpr float duration = 12.f;
-    constexpr float twoPi = 6.28318530718f;
-    const std::size_t sampleCount =
-        static_cast<std::size_t>(sampleRate * duration);
-    std::vector<std::int16_t> samples(sampleCount);
-    for (std::size_t index = 0; index < sampleCount; ++index) {
-        const float time = static_cast<float>(index) / sampleRate;
-        const float fade = std::min({1.f, time / 0.8f, (duration - time) / 0.8f});
-        const float drift = 1.f + 0.006f * std::sin(twoPi * time / duration);
-        const float chord =
-            std::sin(twoPi * 110.f * drift * time) * 0.30f +
-            std::sin(twoPi * 164.81f * drift * time) * 0.22f +
-            std::sin(twoPi * 220.f * drift * time) * 0.16f +
-            std::sin(twoPi * 261.63f * drift * time) * 0.10f;
-        const float sample = chord * fade * 0.16f;
-        samples[index] = static_cast<std::int16_t>(sample * 32767.f);
-    }
-    if (ambientBuffer_.loadFromSamples(samples.data(), samples.size(), 1,
-                                       sampleRate,
-                                       {sf::SoundChannel::Mono})) {
-        ambientSound_ = std::make_unique<sf::Sound>(ambientBuffer_);
-        ambientSound_->setVolume(16.f);
-        ambientSound_->setLooping(true);
-        ambientSound_->play();
+    try {
+        constexpr unsigned int sampleRate = 22050;
+        constexpr float duration = 12.f;
+        constexpr float twoPi = 6.28318530718f;
+        const std::size_t sampleCount =
+            static_cast<std::size_t>(sampleRate * duration);
+        std::vector<std::int16_t> samples(sampleCount);
+        for (std::size_t index = 0; index < sampleCount; ++index) {
+            const float time = static_cast<float>(index) / sampleRate;
+            const float fade =
+                std::min({1.f, time / 0.8f, (duration - time) / 0.8f});
+            const float drift =
+                1.f + 0.006f * std::sin(twoPi * time / duration);
+            const float chord =
+                std::sin(twoPi * 110.f * drift * time) * 0.30f +
+                std::sin(twoPi * 164.81f * drift * time) * 0.22f +
+                std::sin(twoPi * 220.f * drift * time) * 0.16f +
+                std::sin(twoPi * 261.63f * drift * time) * 0.10f;
+            const float sample = chord * fade * 0.16f;
+            samples[index] = static_cast<std::int16_t>(sample * 32767.f);
+        }
+        if (ambientBuffer_.loadFromSamples(samples.data(), samples.size(), 1,
+                                           sampleRate,
+                                           {sf::SoundChannel::Mono})) {
+            ambientSound_ = std::make_unique<sf::Sound>(ambientBuffer_);
+            ambientSound_->setVolume(16.f);
+            ambientSound_->setLooping(true);
+            ambientSound_->play();
+        }
+    } catch (const std::exception& error) {
+        ambientSound_.reset();
+        std::cerr << "Musica ambiental desactivada: " << error.what() << '\n';
+    } catch (...) {
+        ambientSound_.reset();
+        std::cerr << "Musica ambiental desactivada por un error inesperado.\n";
     }
 #endif
 }
@@ -975,13 +1479,19 @@ void GraphicalApp::drawNurseSprite(float x, float y) {
     drawRect(x + 9, y + 13, 4, 5, sf::Color(37, 105, 158));
 }
 
-void GraphicalApp::drawPatientSprite(float x, float y, sf::Color color) {
-    drawRect(x + 4, y, 7, 5, skin);
-    drawRect(x + 3, y + 5, 9, 7, color);
-    drawRect(x + 1, y + 7, 3, 6, sf::Color(39, 69, 89));
-    drawRect(x + 11, y + 7, 3, 6, sf::Color(39, 69, 89));
-    drawRect(x + 4, y + 12, 3, 5, sf::Color(29, 48, 66));
-    drawRect(x + 9, y + 12, 3, 5, sf::Color(29, 48, 66));
+void GraphicalApp::drawPatientSprite(float x, float y, sf::Color color,
+                                     float animationTime, bool walking) {
+    const bool leftStep = walking && std::sin(animationTime * 13.f) >= 0.f;
+    const bool rightStep = walking && !leftStep;
+    const float bob = walking ? std::abs(std::sin(animationTime * 13.f)) : 0.f;
+    drawRect(x + 4, y - bob, 7, 5, skin);
+    drawRect(x + 3, y + 5 - bob, 9, 7, color);
+    drawRect(x + 1, y + 7 - bob, 3, 5, sf::Color(39, 69, 89));
+    drawRect(x + 11, y + 7 - bob, 3, 5, sf::Color(39, 69, 89));
+    drawRect(x + 4, y + 12 - (leftStep ? 1.f : 0.f), 3, 5,
+             sf::Color(29, 48, 66));
+    drawRect(x + 9, y + 12 - (rightStep ? 1.f : 0.f), 3, 5,
+             sf::Color(29, 48, 66));
 }
 
 void GraphicalApp::drawButton(float x, float y, float width, float height,
@@ -1059,23 +1569,48 @@ void GraphicalApp::cycleDoctorGrade(int direction) {
     notice_.clear();
 }
 
+void GraphicalApp::cycleStaff(int direction) {
+    if (!simulation_ || simulation_->getStaff().empty()) return;
+    const int count = static_cast<int>(simulation_->getStaff().size());
+    selectedStaffIndex_ =
+        static_cast<std::size_t>((static_cast<int>(selectedStaffIndex_) +
+                                  direction + count) % count);
+    notice_.clear();
+}
+
 void GraphicalApp::hireSelectedDoctor() {
     if (!simulation_) return;
     const core::StaffGrade grade = doctorGrades[selectedDoctorGrade_];
     const int cost = simulation_->hireCost(core::StaffRole::Doctor, grade);
-    int reservedForSupplies = 0;
-    for (const simulation::PurchaseOrder& order : plan_.purchases) {
-        reservedForSupplies += simulation::Simulation::supplyPrice(order.supply) *
-                               order.quantity;
-    }
-    if (simulation_->getFunds() - reservedForSupplies < cost) {
+    if (simulation_->getFunds() < cost) {
         notice_ = "FONDOS INSUFICIENTES PARA CONTRATAR";
         return;
     }
     if (simulation_->hireStaff(core::StaffRole::Doctor, grade)) {
+        pendingManagementExpenses_ += cost;
+        saveProgress();
         notice_ = "MEDICO CONTRATADO POR $" + std::to_string(cost);
     } else {
         notice_ = "FONDOS INSUFICIENTES PARA CONTRATAR";
+    }
+}
+
+void GraphicalApp::upgradeSelectedStaff() {
+    if (!simulation_ || simulation_->getStaff().empty()) return;
+    selectedStaffIndex_ %= simulation_->getStaff().size();
+    const core::StaffMember& member =
+        simulation_->getStaff()[selectedStaffIndex_];
+    const int cost = simulation_->upgradeCost(member.getId());
+    if (cost == 0) {
+        notice_ = "EL PERSONAL YA ESTA EN NIVEL MAXIMO";
+    } else if (simulation_->getFunds() < cost) {
+        notice_ = "FONDOS INSUFICIENTES PARA ENTRENAR";
+    } else if (simulation_->upgradeStaff(member.getId())) {
+        pendingManagementExpenses_ += cost;
+        saveProgress();
+        notice_ = "PERSONAL MEJORADO POR $" + std::to_string(cost);
+    } else {
+        notice_ = "NO SE PUDO MEJORAR AL PERSONAL";
     }
 }
 
@@ -1083,16 +1618,13 @@ void GraphicalApp::upgradeSelectedMachine() {
     if (!simulation_) return;
     const core::MachineType machine = machineTypes[selectedMachine_];
     const int cost = simulation_->machineUpgradeCost(machine);
-    int reservedForSupplies = 0;
-    for (const simulation::PurchaseOrder& order : plan_.purchases) {
-        reservedForSupplies += simulation::Simulation::supplyPrice(order.supply) *
-                               order.quantity;
-    }
-    if (simulation_->getFunds() - reservedForSupplies < cost) {
+    if (cost > 0 && simulation_->getFunds() < cost) {
         notice_ = "FONDOS INSUFICIENTES PARA MEJORAR";
         return;
     }
     if (simulation_->upgradeMachine(machine)) {
+        pendingManagementExpenses_ += cost;
+        saveProgress();
         notice_ = std::string(machineLabels[selectedMachine_]) +
                   " MEJORADO POR $" + std::to_string(cost);
     } else {
@@ -1101,25 +1633,64 @@ void GraphicalApp::upgradeSelectedMachine() {
     }
 }
 
-void GraphicalApp::queueSelectedSupply() {
+void GraphicalApp::buySelectedSupply() {
     if (!simulation_) return;
     const core::SupplyType supply = supplyTypes[selectedSupply_];
-    int queuedCost = 0;
-    int queuedQuantity = 0;
-    for (const simulation::PurchaseOrder& order : plan_.purchases) {
-        queuedCost += simulation::Simulation::supplyPrice(order.supply) *
-                      order.quantity;
-        queuedQuantity += order.quantity;
-    }
     const int cost = simulation::Simulation::supplyPrice(supply);
     const core::Resources& resources = simulation_->getResources();
-    if (simulation_->getFunds() - queuedCost < cost) {
+    if (simulation_->getFunds() < cost) {
         notice_ = "FONDOS INSUFICIENTES PARA INSUMOS";
-    } else if (!resources.canStoreSupply(queuedQuantity + 1)) {
+    } else if (!resources.canStoreSupply(1)) {
         notice_ = "ALMACEN LLENO";
+    } else if (!simulation_->purchaseSupply(supply, 1)) {
+        notice_ = "NO SE PUDO COMPRAR EL INSUMO";
     } else {
-        plan_.purchases.push_back({supply, 1});
-        notice_ = std::string(supplyLabels[selectedSupply_]) + " AGREGADO AL PEDIDO";
+        pendingManagementExpenses_ += cost;
+        saveProgress();
+        notice_ = std::string(supplyLabels[selectedSupply_]) +
+                  " +1 EN EL ALMACEN";
+    }
+}
+
+void GraphicalApp::recordPatientOutcome(const simulation::PatientCase& patient,
+    const std::string& outcome, int day,
+                                        int shift) {
+    const int patientId = patient.patient.getid();
+    std::ostringstream injuryList;
+    for (std::size_t index = 0; index < patient.patient.getInjuries().size();
+         ++index) {
+        const core::Injury& injury = patient.patient.getInjuries()[index];
+        if (index > 0) injuryList << "/";
+        injuryList << core::toString(injury.gettypeinjury()) << "("
+                   << injury.getseverity() << ")";
+    }
+    std::ostringstream value;
+    value << std::quoted(patient.patient.getname()) << ' '
+          << std::quoted(outcome) << ' ' << day << ' ' << shift << ' '
+          << std::quoted(core::toString(patient.getTriageColor())) << ' '
+          << std::quoted(injuryList.str()) << ' ' << patientId;
+    const std::string serialized = value.str();
+    const int recordKey =
+        patientRecordOrder_.empty() ? 1 : patientRecordOrder_.back() + 1;
+    patientHistory_.insert(recordKey, serialized);
+    patientRecordOrder_.push_back(recordKey);
+    savePatientRecord(recordKey, patientId, serialized);
+}
+
+void GraphicalApp::savePatientRecord(int recordKey, int patientId,
+                                     const std::string& value) const {
+    std::error_code error;
+    std::filesystem::create_directories(historyPath_.parent_path(), error);
+    if (error) {
+        std::cerr << "No se pudo crear el directorio del historial: "
+                  << error.message() << '\n';
+        return;
+    }
+    std::ofstream output(historyPath_, std::ios::app);
+    if (!output || !(output << recordKey << ' ' << patientId << ' ' << value
+                            << '\n')) {
+        std::cerr << "No se pudo guardar el registro del paciente #"
+                  << patientId << ".\n";
     }
 }
 

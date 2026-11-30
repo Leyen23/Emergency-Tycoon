@@ -179,6 +179,7 @@ void HashTable<Key, T>::rehash(size_t newBucketCount)
     buckets_.swap(newBuckets);
 }
 template class core::HashTable<std::string, std::string>;
+template class core::HashTable<int, std::string>;
 
 } 
 

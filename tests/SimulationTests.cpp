@@ -383,6 +383,59 @@ void testSupplyOrdersRespectStorageAndPrices() {
             "compras, ingresos y salarios deben cuadrar con el saldo final");
 }
 
+void testSupplyPurchaseIsImmediateAndRespectsStorage() {
+    simulation::Simulation hospital(556);
+    const int initialBandages =
+        hospital.getResources().getsupply(core::SupplyType::Bandage);
+    const double initialFunds = hospital.getFunds();
+
+    require(hospital.purchaseSupply(core::SupplyType::Bandage, 2),
+            "la compra directa debe completarse con fondos y espacio");
+    require(hospital.getResources().getsupply(core::SupplyType::Bandage) ==
+                initialBandages + 2,
+            "el producto debe aparecer inmediatamente en el almacén");
+    require(hospital.getFunds() ==
+                initialFunds -
+                    2 * simulation::Simulation::supplyPrice(
+                            core::SupplyType::Bandage),
+            "la compra inmediata debe descontar el saldo al instante");
+
+    const int freeSpace = hospital.getResources().getStorageCapacity() -
+                          hospital.getResources().getStorageUsed();
+    require(hospital.purchaseSupply(core::SupplyType::alcohol, freeSpace),
+            "debe poder llenarse el espacio restante del almacén");
+    const double fullWarehouseFunds = hospital.getFunds();
+    require(!hospital.purchaseSupply(core::SupplyType::alcohol, 1) &&
+                hospital.getFunds() == fullWarehouseFunds,
+            "una compra sin espacio debe fallar sin cobrar");
+    require(!hospital.purchaseSupply(core::SupplyType::Bandage, 0) &&
+                hospital.getFunds() == fullWarehouseFunds,
+            "una cantidad inválida no debe cobrar ni modificar el almacén");
+    require(!hospital.purchaseSupply(static_cast<core::SupplyType>(99), 1) &&
+                hospital.getFunds() == fullWarehouseFunds,
+            "un tipo de producto inválido debe rechazarse con seguridad");
+}
+
+void testDayEndRejectsAllPatientsTheTeamCouldNotTreat() {
+    simulation::Simulation hospital(557);
+    for (const core::StaffMember& member : hospital.getStaff()) {
+        require(hospital.setStaffOnDuty(member.getId(), false),
+                "debe permitir desactivar al personal para probar rechazos");
+    }
+    const simulation::TurnPreview preview = hospital.beginTurn();
+    simulation::TurnPlan plan;
+    plan.rejectUnservedPatients = true;
+    const simulation::TurnReport report = hospital.resolveTurn(plan);
+
+    require(report.treatedPatientIds.empty(),
+            "sin personal no deben marcarse pacientes como atendidos");
+    require(report.rejectedPatientIds.size() == preview.patients.size(),
+            "todo paciente sin atender debe contabilizarse como rechazado");
+    require(report.waitingPatientIds.empty() &&
+                hospital.getWaitingPatients().empty(),
+            "el cierre del día no debe dejar pacientes en espera");
+}
+
 void testTreatmentRecipesCoverEveryInjuryType() {
     const auto requirementsFor = [](core::InjuryType type, int severity) {
         core::Patient patient(1, "Caso", core::Priority::High,
@@ -957,6 +1010,8 @@ int main() {
         {"Libro de ingresos y gastos cuadra", testTurnFinancialLedgerBalances},
         {"Almacén limita stock y protege los límites de inventario", testSupplyWarehouseCapacityAndRemovalBoundaries},
         {"Pedidos aplican precios y respetan el espacio", testSupplyOrdersRespectStorageAndPrices},
+        {"Compra directa añade al almacén al instante", testSupplyPurchaseIsImmediateAndRespectsStorage},
+        {"Cierre diario rechaza los pacientes no atendidos", testDayEndRejectsAllPatientsTheTeamCouldNotTreat},
         {"Cada tipo de lesión tiene una receta de insumos", testTreatmentRecipesCoverEveryInjuryType},
         {"Recetas de múltiples lesiones acumulan insumos", testMixedTreatmentRecipesAggregateWithoutOverwriting},
         {"Atención descuenta y valora exactamente los insumos usados", testTreatmentConsumesAndReportsExactlyItsRecipe},
