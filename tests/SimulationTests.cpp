@@ -436,6 +436,49 @@ void testDayEndRejectsAllPatientsTheTeamCouldNotTreat() {
             "el cierre del día no debe dejar pacientes en espera");
 }
 
+void testCriticalPatientCanDieBeforeDayEndRejection() {
+    bool verifiedCriticalDeath = false;
+    for (std::uint32_t seed = 0; seed < 500 && !verifiedCriticalDeath; ++seed) {
+        simulation::Simulation hospital(seed);
+        for (const core::StaffMember& member : hospital.getStaff()) {
+            hospital.setStaffOnDuty(member.getId(), false);
+        }
+
+        const simulation::TurnPreview firstShift = hospital.beginTurn();
+        std::vector<int> criticalPatientIds;
+        for (const simulation::PatientCase& patient : firstShift.patients) {
+            for (const core::Injury& injury : patient.patient.getInjuries()) {
+                if (injury.getseverity() >= 3) {
+                    criticalPatientIds.push_back(patient.patient.getid());
+                    break;
+                }
+            }
+        }
+        if (criticalPatientIds.empty()) continue;
+        hospital.resolveTurn();
+
+        hospital.beginTurn();
+        simulation::TurnPlan closeDay;
+        closeDay.rejectUnservedPatients = true;
+        const simulation::TurnReport finalShift = hospital.resolveTurn(closeDay);
+        const bool criticalCaseDied = std::any_of(
+            finalShift.lostPatientIds.begin(), finalShift.lostPatientIds.end(),
+            [&criticalPatientIds](int id) {
+                return std::find(criticalPatientIds.begin(),
+                                 criticalPatientIds.end(), id) !=
+                       criticalPatientIds.end();
+            });
+        if (criticalCaseDied) {
+            verifiedCriticalDeath = true;
+            require(finalShift.waitingPatientIds.empty() &&
+                        hospital.getWaitingPatients().empty(),
+                    "la defunción y el rechazo diario deben dejar la cola vacía");
+        }
+    }
+    require(verifiedCriticalDeath,
+            "un caso crítico sin atención durante dos turnos debe poder fallecer");
+}
+
 void testTreatmentRecipesCoverEveryInjuryType() {
     const auto requirementsFor = [](core::InjuryType type, int severity) {
         core::Patient patient(1, "Caso", core::Priority::High,
@@ -1032,6 +1075,7 @@ int main() {
         {"Pedidos aplican precios y respetan el espacio", testSupplyOrdersRespectStorageAndPrices},
         {"Compra directa añade al almacén al instante", testSupplyPurchaseIsImmediateAndRespectsStorage},
         {"Cierre diario rechaza los pacientes no atendidos", testDayEndRejectsAllPatientsTheTeamCouldNotTreat},
+        {"Caso crítico puede fallecer antes del rechazo diario", testCriticalPatientCanDieBeforeDayEndRejection},
         {"Cada tipo de lesión tiene una receta de insumos", testTreatmentRecipesCoverEveryInjuryType},
         {"Recetas de múltiples lesiones acumulan insumos", testMixedTreatmentRecipesAggregateWithoutOverwriting},
         {"Atención descuenta y valora exactamente los insumos usados", testTreatmentConsumesAndReportsExactlyItsRecipe},

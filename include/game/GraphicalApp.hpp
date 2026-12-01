@@ -53,6 +53,7 @@ private:
     void drawLiveHospitalScene(float animationTime);
     void drawStretcherSprite(float x, float y);
     void drawAmbulanceSprite(float x, float y, float animationTime);
+    void drawEventCard(float animationTime);
     void startAmbientMusic();
     bool saveProgress() const;
     bool hasSavedGame() const;
@@ -69,6 +70,7 @@ private:
     void drawHospitalBuilding(float x, float y);
     void drawDoctorSprite(float x, float y, int level = 1);
     void drawNurseSprite(float x, float y);
+    void drawMiniStaffSprite(float x, float y, core::StaffRole role);
     void drawPatientSprite(float x, float y, sf::Color color,
                            float animationTime = 0.f, bool walking = false);
     void drawButton(float x, float y, float width, float height,
@@ -135,6 +137,8 @@ private:
     bool showingDaySummary_ = false;
     bool showingTeamPanel_ = false;
     int teamPage_ = 0;
+    bool showingEventCard_ = false;
+    float eventCardElapsed_ = 0.f;
     float daySummaryElapsed_ = 0.f;
     int summaryDay_ = 0;
     int dailyArrivals_ = 0;

@@ -324,6 +324,10 @@ void GraphicalApp::handleEvent(const sf::Event& event) {
                     teamPage_ = std::min(std::max(0, pageCount - 1),
                                          teamPage_ + 1);
                 }
+            } else if (liveRunning_ && showingEventCard_ &&
+                       (key->code == sf::Keyboard::Key::Enter ||
+                        key->code == sf::Keyboard::Key::Space)) {
+                showingEventCard_ = false;
             } else if (liveRunning_ && (key->code == sf::Keyboard::Key::Space ||
                                  key->code == sf::Keyboard::Key::Enter)) {
                 if (showingDaySummary_) continueAfterDaySummary();
@@ -401,6 +405,10 @@ void GraphicalApp::handleClick(sf::Vector2f position) {
         return;
     }
     if (liveRunning_) {
+        if (showingEventCard_) {
+            showingEventCard_ = false;
+            return;
+        }
         if (showingTeamPanel_) {
             if (contains(x, y, 223, 32, 43, 14)) {
                 cycleLiveSpeed(1);
@@ -421,12 +429,12 @@ void GraphicalApp::handleClick(sf::Vector2f position) {
                     const std::size_t staffIndex = first + row;
                     if (staffIndex >= simulation_->getStaff().size()) break;
                     const float rowY = 68.f + static_cast<float>(row) * 16.f;
-                    if (contains(x, y, 218, rowY, 44, 13)) {
+                    if (contains(x, y, 207, rowY, 59, 13)) {
                         selectedStaffIndex_ = staffIndex;
                         toggleSelectedStaffDuty();
                         break;
                     }
-                    if (contains(x, y, 267, rowY, 42, 13)) {
+                    if (contains(x, y, 270, rowY, 39, 13)) {
                         selectedStaffIndex_ = staffIndex;
                         upgradeSelectedStaff();
                         break;
@@ -525,6 +533,8 @@ void GraphicalApp::startNewGame() {
     showingDaySummary_ = false;
     showingTeamPanel_ = false;
     teamPage_ = 0;
+    showingEventCard_ = false;
+    eventCardElapsed_ = 0.f;
     daySummaryElapsed_ = 0.f;
     summaryDay_ = 0;
     dailyArrivals_ = 0;
@@ -560,6 +570,8 @@ void GraphicalApp::continueGame() {
     livePaused_ = false;
     showingDaySummary_ = false;
     showingTeamPanel_ = false;
+    showingEventCard_ = preview_ && preview_->shift == 1;
+    eventCardElapsed_ = 0.f;
     screen_ = Screen::Game;
 }
 
@@ -570,6 +582,7 @@ void GraphicalApp::returnToMenu() {
     livePaused_ = false;
     showingDaySummary_ = false;
     showingTeamPanel_ = false;
+    showingEventCard_ = false;
     notice_ = simulation_ && !gameFinished_
                   ? "PARTIDA EN PAUSA - CONTINUAR PARA RETOMAR"
                   : std::string{};
@@ -581,6 +594,8 @@ void GraphicalApp::beginCurrentTurn() {
     }
     preview_ = simulation_->beginTurn();
     plan_ = {};
+    showingEventCard_ = preview_->shift == 1;
+    eventCardElapsed_ = 0.f;
     liveArrivalStartIndex_ =
         preview_->patients.size() -
         std::min(preview_->patients.size(),
@@ -672,6 +687,39 @@ void GraphicalApp::drawHeader() {
 }
 
 void GraphicalApp::drawMainMenu() {
+    const float animationTime = animationClock_.getElapsedTime().asSeconds();
+    for (int layer = 3; layer >= 0; --layer) {
+        const float radius = 28.f + static_cast<float>(layer) * 12.f;
+        sf::CircleShape glow(radius, 48);
+        glow.setOrigin({radius, radius});
+        glow.setPosition({62.f, 96.f});
+        glow.setFillColor(sf::Color(
+            36, 143, 176,
+            static_cast<std::uint8_t>(7 + (3 - layer) * 4)));
+        window_.draw(glow);
+    }
+    const float motePulse = 0.5f + 0.5f * std::sin(animationTime * 1.6f);
+    for (int mote = 0; mote < 7; ++mote) {
+        const float x = 18.f + mote * 17.f +
+                        std::sin(animationTime * 0.7f + mote) * 3.f;
+        const float y = 42.f + std::fmod(animationTime * (2.f + mote * 0.1f) +
+                                             mote * 19.f,
+                                         112.f);
+        const float radius = mote % 3 == 0 ? 2.2f : 1.2f;
+        sf::CircleShape bokeh(radius, 12);
+        bokeh.setPosition({x, y});
+        bokeh.setFillColor(sf::Color(
+            132, 206, 218,
+            static_cast<std::uint8_t>(28 + motePulse * 22.f)));
+        window_.draw(bokeh);
+    }
+
+    drawRect(137, 41, 170, 105, sf::Color(9, 24, 39, 205));
+    drawRect(137, 41, 170, 1, sf::Color(111, 191, 211, 120));
+    drawRect(137, 145, 170, 1, sf::Color(111, 191, 211, 70));
+    drawRect(137, 41, 1, 105, sf::Color(111, 191, 211, 60));
+    drawRect(306, 41, 1, 105, sf::Color(111, 191, 211, 60));
+
     drawHospitalBuilding(23, 52);
     drawDoctorSprite(45, 126);
     drawNurseSprite(83, 126);
@@ -810,21 +858,30 @@ void GraphicalApp::drawTeamManagement() {
                             : member.getGrade() == core::StaffGrade::Experienced
                                 ? "SR"
                                 : "EXP";
+        drawMiniStaffSprite(18.f, y - 1.f, member.getRole());
         drawPixelText(staffDisplayName(member) + " " + grade + " NIV " +
                           std::to_string(member.getLevel()) + "/" +
                           std::to_string(member.getMaximumLevel()),
-                      18, y, white);
+                      34, y, white);
         const int xpTarget = member.getExperienceToNextLevel();
         drawPixelText("XP " + std::to_string(member.getExperience()) + "/" +
                           std::to_string(xpTarget) + " FATIGA " +
-                          std::to_string(member.getFatigue()) + "%",
-                      18, y + 8,
+                          std::to_string(member.getFatigue()) + "% " +
+                          (member.isOnDuty() ? "EN TURNO" : "DESCANSO"),
+                      34, y + 8,
                       member.getFatigue() >= 70 ? sf::Color(255, 174, 119)
                                                 : pale);
         const int upgradeCost = simulation_->upgradeCost(member.getId());
-        drawButton(218, y - 1, 44, 13,
-                   member.isOnDuty() ? "OFF" : "ON", true, false);
-        drawButton(267, y - 1, 42, 13,
+        const sf::Color dutyColor = member.isOnDuty()
+                                        ? sf::Color(111, 237, 133)
+                                        : sf::Color(225, 76, 78);
+        drawRect(209, y, 59, 13, sf::Color(4, 10, 18));
+        drawRect(207, y - 1, 59, 13, dutyColor);
+        drawRect(207, y - 1, 59, 1, sf::Color(241, 244, 238));
+        drawRect(207, y + 11, 59, 1, sf::Color(32, 43, 50));
+        drawPixelText(member.isOnDuty() ? "TURNO" : "DESCANSAR",
+                      210, y + 2, sf::Color(12, 28, 32));
+        drawButton(270, y - 1, 39, 13,
                    upgradeCost > 0 ? "$" + std::to_string(upgradeCost)
                                    : "MAX",
                    upgradeCost > 0 && simulation_->getFunds() >= upgradeCost,
@@ -909,8 +966,12 @@ void GraphicalApp::drawGame() {
         drawButton(273, 32, 39, 14,
                    showingTeamPanel_ ? "VOLVER"
                    : showingDaySummary_ || livePaused_ ? "SEGUIR"
-                                                       : "PAUSA",
+                   : "PAUSA",
                    true, livePaused_);
+        if (showingEventCard_) {
+            drawEventCard(animationClock_.getElapsedTime().asSeconds());
+            return;
+        }
         if (showingDaySummary_) {
             if (showingTeamPanel_) {
                 drawTeamManagement();
@@ -1203,7 +1264,9 @@ void GraphicalApp::drawLiveHospitalScene(float animationTime) {
 
     int doctorIndex = 0;
     int nurseIndex = 0;
+    bool hasOnDutyNurse = false;
     for (const core::StaffMember& member : simulation_->getStaff()) {
+        if (!member.isOnDuty()) continue;
         const float bob = std::sin(animationTime * 3.2f +
                                    member.getId() * 0.9f) * 1.2f;
         if (member.getRole() == core::StaffRole::Doctor) {
@@ -1216,6 +1279,7 @@ void GraphicalApp::drawLiveHospitalScene(float animationTime) {
                                                : sf::Color(255, 193, 88));
             ++doctorIndex;
         } else {
+            hasOnDutyNurse = true;
             const float x = 117.f + (nurseIndex % 3) * 47.f;
             const float y = 130.f - (nurseIndex / 3) * 14.f + bob;
             drawNurseSprite(x, y);
@@ -1426,6 +1490,11 @@ void GraphicalApp::drawLiveHospitalScene(float animationTime) {
                                       : triageColor(patient.getTriageColor()),
                               animationTime + static_cast<float>(index), walking);
         }
+        if (treated && walking && hasOnDutyNurse) {
+            const float nurseBob =
+                std::sin(animationTime * 12.f + static_cast<float>(index)) * 0.8f;
+            drawNurseSprite(x - 17.f, y - 1.f + nurseBob);
+        }
         if (!treated && !lost &&
             patient.getTriageColor() == core::TriageColor::Red &&
             liveReport_) {
@@ -1527,11 +1596,133 @@ void GraphicalApp::drawAmbulanceSprite(float x, float y, float animationTime) {
     drawRect(x, y + 7, 2, 3, sf::Color(255, 223, 133));
 }
 
+void GraphicalApp::drawEventCard(float animationTime) {
+    if (!preview_) return;
+    const simulation::Event& event = preview_->event;
+    sf::Color accent(112, 211, 222);
+    std::string subtitle = "RITMO NORMAL: EQUIPO EN ALERTA";
+    switch (event.type) {
+    case simulation::EventType::Routine:
+        accent = sf::Color(112, 211, 222);
+        subtitle = "RITMO NORMAL: EQUIPO EN ALERTA";
+        break;
+    case simulation::EventType::TrafficAccident:
+        accent = sf::Color(246, 135, 73);
+        subtitle = "ACCIDENTE: PREPARAR TRAUMA";
+        break;
+    case simulation::EventType::UniversityFight:
+        accent = sf::Color(177, 137, 237);
+        subtitle = "PELEA: ATENCION A CONTUSIONES";
+        break;
+    case simulation::EventType::DomesticDispute:
+        accent = sf::Color(101, 173, 224);
+        subtitle = "PROTOCOLO DE ATENCION SEGURA";
+        break;
+    case simulation::EventType::AttemptedMurder:
+        accent = sf::Color(237, 78, 91);
+        subtitle = "ALERTA ROJA: CASO CRITICO";
+        break;
+    case simulation::EventType::PoliceRaid:
+        accent = sf::Color(91, 145, 231);
+        subtitle = "OPERATIVO: RECIBIR HERIDOS";
+        break;
+    case simulation::EventType::FootballHooligans:
+        accent = sf::Color(100, 195, 133);
+        subtitle = "PARTIDO: MAS HERIDOS";
+        break;
+    case simulation::EventType::Epidemic:
+        accent = sf::Color(151, 206, 107);
+        subtitle = "BROTE: AISLAR CASOS DE FIEBRE";
+        break;
+    }
+
+    drawRect(0, 28, canvasWidth, canvasHeight - 28,
+             sf::Color(2, 8, 15, 185));
+    const float bounce = std::max(0.f, 1.f - eventCardElapsed_ / 0.25f);
+    const float panelY = 53.f - bounce * 12.f;
+    drawRect(30, panelY + 3, 260, 92, sf::Color(3, 8, 15));
+    drawRect(27, panelY, 266, 92, sf::Color(15, 31, 47));
+    drawRect(27, panelY, 266, 2, accent);
+    drawRect(27, panelY + 90, 266, 2, accent);
+
+    const float pulse = 0.5f + 0.5f * std::sin(animationTime * 4.f);
+    const sf::Color iconGlow(accent.r, accent.g, accent.b,
+                             static_cast<std::uint8_t>(22 + pulse * 24.f));
+    drawRect(39, panelY + 23, 46, 42, iconGlow);
+    switch (event.type) {
+    case simulation::EventType::Routine:
+        drawRect(59, panelY + 29, 6, 28, white);
+        drawRect(48, panelY + 40, 28, 6, white);
+        drawRect(54, panelY + 35, 16, 16, accent);
+        break;
+    case simulation::EventType::TrafficAccident:
+        drawRect(43, panelY + 53, 38, 2, white);
+        drawRect(59, panelY + 47, 5, 6, sf::Color(245, 185, 91));
+        drawRect(49, panelY + 33, 18, 7, sf::Color(185, 207, 213));
+        drawRect(52, panelY + 41, 18, 7, accent);
+        drawRect(54, panelY + 39, 3, 3, white);
+        break;
+    case simulation::EventType::UniversityFight:
+        drawRect(47, panelY + 31, 10, 10, sf::Color(239, 195, 155));
+        drawRect(68, panelY + 31, 10, 10, sf::Color(239, 195, 155));
+        drawRect(45, panelY + 42, 14, 14, sf::Color(81, 137, 221));
+        drawRect(66, panelY + 42, 14, 14, accent);
+        drawRect(58, panelY + 39, 10, 2, white);
+        break;
+    case simulation::EventType::DomesticDispute:
+        drawRect(58, panelY + 30, 8, 28, accent);
+        drawRect(48, panelY + 36, 28, 8, accent);
+        drawRect(49, panelY + 31, 26, 25, sf::Color(18, 39, 59));
+        drawRect(59, panelY + 37, 7, 14, white);
+        drawRect(55, panelY + 41, 15, 6, white);
+        break;
+    case simulation::EventType::AttemptedMurder:
+        drawRect(59, panelY + 29, 7, 30, accent);
+        drawRect(48, panelY + 40, 29, 7, accent);
+        drawRect(49, panelY + 31, 25, 25, sf::Color(18, 39, 59));
+        drawRect(59, panelY + 36, 6, 16, white);
+        drawRect(54, panelY + 41, 16, 6, white);
+        break;
+    case simulation::EventType::PoliceRaid:
+        drawRect(48, panelY + 30, 27, 25, accent);
+        drawRect(53, panelY + 35, 17, 15, sf::Color(18, 39, 59));
+        drawRect(59, panelY + 37, 5, 11, white);
+        drawRect(56, panelY + 40, 11, 5, white);
+        break;
+    case simulation::EventType::FootballHooligans:
+        drawRect(50, panelY + 31, 26, 26, white);
+        drawRect(59, panelY + 32, 8, 8, accent);
+        drawRect(52, panelY + 43, 8, 8, accent);
+        drawRect(67, panelY + 46, 7, 8, accent);
+        break;
+    case simulation::EventType::Epidemic:
+        drawRect(55, panelY + 36, 17, 17, accent);
+        drawRect(60, panelY + 28, 6, 8, white);
+        drawRect(60, panelY + 53, 6, 8, white);
+        drawRect(47, panelY + 42, 8, 6, white);
+        drawRect(72, panelY + 42, 8, 6, white);
+        drawRect(60, panelY + 41, 6, 6, sf::Color(30, 68, 45));
+        break;
+    }
+    drawPixelText("EVENTO DEL DIA", 99, panelY + 17, accent);
+    drawPixelText(eventLabel(event.type), 99, panelY + 29, white);
+    drawPixelText(subtitle, 99, panelY + 43, pale);
+    drawPixelText("LLEGADAS EXTRA +" +
+                      std::to_string(event.additionalPatients),
+                  99, panelY + 58, accent);
+    drawPixelText("ENTER/CLIC: CONTINUAR", 99, panelY + 73, white);
+}
+
 void GraphicalApp::updateLiveSimulation(float deltaSeconds) {
     if (!liveRunning_ || livePaused_) return;
     if (showingTeamPanel_) return;
     const float simulationDelta =
         deltaSeconds * liveSpeeds[liveSpeedIndex_];
+    if (showingEventCard_) {
+        eventCardElapsed_ += simulationDelta;
+        if (eventCardElapsed_ >= 3.6f) showingEventCard_ = false;
+        return;
+    }
     if (showingDaySummary_) {
         daySummaryElapsed_ += simulationDelta;
         return;
@@ -1560,6 +1751,8 @@ void GraphicalApp::startLiveSimulation() {
     if (!simulation_ || liveRunning_ || gameFinished_) return;
     if (!preview_ && !simulation_->isTurnPrepared()) {
         preview_ = simulation_->beginTurn();
+        showingEventCard_ = preview_->shift == 1;
+        eventCardElapsed_ = 0.f;
         liveArrivalStartIndex_ =
             preview_->patients.size() -
             std::min(preview_->patients.size(),
@@ -1830,6 +2023,23 @@ void GraphicalApp::drawNurseSprite(float x, float y) {
     drawRect(x + 7, y + 6, 2, 4, white);
     drawRect(x + 4, y + 13, 4, 5, sf::Color(37, 105, 158));
     drawRect(x + 9, y + 13, 4, 5, sf::Color(37, 105, 158));
+}
+
+void GraphicalApp::drawMiniStaffSprite(float x, float y, core::StaffRole role) {
+    const sf::Color uniform =
+        role == core::StaffRole::Doctor ? doctorBlue : nurseSkyBlue;
+    const sf::Color outline(9, 18, 28);
+    drawRect(x + 1, y + 14, 13, 2, sf::Color(4, 10, 18, 150));
+    drawRect(x + 4, y, 6, 4, skin);
+    drawRect(x + 3, y, 8, 2, role == core::StaffRole::Doctor
+                                     ? doctorLevelBlue
+                                     : sf::Color(105, 75, 58));
+    drawRect(x + 3, y + 4, 8, 7, uniform);
+    drawRect(x + 1, y + 5, 3, 6, outline);
+    drawRect(x + 10, y + 5, 3, 6, outline);
+    drawRect(x + 4, y + 11, 3, 4, outline);
+    drawRect(x + 8, y + 11, 3, 4, outline);
+    drawRect(x + 6, y + 5, 2, 4, white);
 }
 
 void GraphicalApp::drawPatientSprite(float x, float y, sf::Color color,

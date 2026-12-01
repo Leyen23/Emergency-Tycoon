@@ -210,16 +210,7 @@ TurnReport Simulation::resolveTurn(const TurnPlan& plan) {
         });
     waitingPatients_.erase(afterTreatment, waitingPatients_.end());
 
-    if (plan.rejectUnservedPatients) {
-        for (const PatientCase& patientCase : waitingPatients_) {
-            report.rejectedPatientIds.push_back(patientCase.patient.getid());
-        }
-        reputation_ = std::max(
-            0, reputation_ -
-                   static_cast<int>(waitingPatients_.size()) * 3);
-        waitingPatients_.clear();
-    }
-
+    int unservedRejectedCount = 0;
     for (auto patientIt = waitingPatients_.begin();
          patientIt != waitingPatients_.end();) {
         ++patientIt->waitingTurns;
@@ -227,8 +218,12 @@ TurnReport Simulation::resolveTurn(const TurnPlan& plan) {
         for (const core::Injury& injury : patientIt->patient.getInjuries()) {
             maximumSeverity = std::max(maximumSeverity, injury.getseverity());
         }
+        // Critical trauma deteriorates rapidly: two untreated shifts can be fatal.
+        const int healthLoss = maximumSeverity >= 3
+                                   ? 55
+                                   : 6 + maximumSeverity * 3;
         patientIt->health = std::max(0, patientIt->health -
-                                        (6 + maximumSeverity * 3));
+                                        healthLoss);
         if (patientIt->health == 0) {
             report.lostPatientIds.push_back(patientIt->patient.getid());
             report.lostPatients.push_back(*patientIt);
@@ -236,11 +231,20 @@ TurnReport Simulation::resolveTurn(const TurnPlan& plan) {
             reputation_ = std::max(0, reputation_ - 12);
             continue;
         }
-        report.waitingPatientIds.push_back(patientIt->patient.getid());
         if (patientIt->waitingTurns >= 2) {
             reputation_ = std::max(0, reputation_ - 1);
         }
+        if (plan.rejectUnservedPatients) {
+            report.rejectedPatientIds.push_back(patientIt->patient.getid());
+            ++unservedRejectedCount;
+        } else {
+            report.waitingPatientIds.push_back(patientIt->patient.getid());
+        }
         ++patientIt;
+    }
+    if (plan.rejectUnservedPatients) {
+        reputation_ = std::max(0, reputation_ - unservedRejectedCount * 3);
+        waitingPatients_.clear();
     }
 
     for (core::StaffMember& member : staff_) {

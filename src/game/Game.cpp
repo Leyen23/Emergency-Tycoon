@@ -142,9 +142,9 @@ void printTutorial() {
               << "   se cobran cada turno.\n"
               << "   La reputación estima cuántos pacientes llegan asegurados; atenderlos\n"
               << "   genera un reembolso. El estado paga un subsidio al final del turno 2.\n"
-              << "6. Los pacientes sin atención empeoran; al final del turno 2,\n"
-              << "   todo caso pendiente se rechaza y reduce la reputación. Si llega\n"
-              << "   a cero, el hospital cierra.\n"
+              << "6. Los pacientes sin atención empeoran; trauma severidad 3 puede\n"
+              << "   ser mortal tras dos turnos. Al final del turno 2, los vivos que\n"
+              << "   sigan pendientes se rechazan. La reputación a cero cierra el hospital.\n"
               << "Comandos completos: 'help'. Semilla para repetir una partida: ./out/emergency_tycoon 42\n"
               << "=================================\n";
 }
