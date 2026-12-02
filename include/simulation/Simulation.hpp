@@ -75,6 +75,12 @@ struct DoctorThought {
     int urgencyScore = 0;
 };
 
+struct TreatmentAssignment {
+    int patientId = 0;
+    int doctorId = 0;
+    int nurseId = 0;
+};
+
 struct TurnReport {
     int turn = 0;
     int day = 0;
@@ -87,6 +93,7 @@ struct TurnReport {
     std::vector<int> lostPatientIds;
     std::vector<PatientCase> lostPatients;
     std::vector<DoctorThought> doctorThoughts;
+    std::vector<TreatmentAssignment> treatmentAssignments;
     std::vector<int> leveledUpStaffIds;
     std::vector<std::string> failedPurchases;
     double income = 0.0;

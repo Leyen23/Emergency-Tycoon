@@ -8,6 +8,7 @@
 #endif
 #include <SFML/Graphics.hpp>
 
+#include <array>
 #include <cstdint>
 #include <filesystem>
 #include <memory>
@@ -23,6 +24,7 @@ public:
 private:
     enum class Screen {
         MainMenu,
+        SaveSlots,
         Settings,
         Statistics,
         Game
@@ -33,6 +35,15 @@ private:
         bool fullscreen = false;
     };
 
+    struct SaveSlotInfo {
+        bool exists = false;
+        bool valid = false;
+        int day = 0;
+        int shift = 0;
+        int reputation = 0;
+        double funds = 0.0;
+    };
+
     void loadSettings();
     void saveSettings() const;
     void loadPatientHistory();
@@ -41,7 +52,9 @@ private:
     void handleClick(sf::Vector2f position);
     void activateMenuOption(int option);
     void startNewGame();
-    void continueGame();
+    void selectSaveSlot(std::size_t slot);
+    void deleteSaveSlot(std::size_t slot);
+    void refreshSaveSlots();
     void returnToMenu();
     void beginCurrentTurn();
     void resolveCurrentTurn();
@@ -56,12 +69,13 @@ private:
     void drawEventCard(float animationTime);
     void startAmbientMusic();
     bool saveProgress() const;
-    bool hasSavedGame() const;
+    bool hasSavedGame(std::size_t slot) const;
 
     void draw();
     void drawBackground();
     void drawHeader();
     void drawMainMenu();
+    void drawSaveSlots();
     void drawSettings();
     void drawStatistics();
     void drawTeamManagement();
@@ -120,7 +134,12 @@ private:
     std::filesystem::path savePath_;
     std::filesystem::path settingsPath_;
     std::filesystem::path historyPath_;
+    std::array<std::filesystem::path, 3> savePaths_;
+    std::array<std::filesystem::path, 3> historyPaths_;
+    std::array<SaveSlotInfo, 3> saveSlots_{};
+    std::optional<std::size_t> confirmDeleteSlot_;
     int menuSelection_ = 0;
+    std::size_t selectedSaveSlot_ = 0;
     int settingsSelection_ = 0;
     int selectedSupply_ = 0;
     int selectedMachine_ = 0;

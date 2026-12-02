@@ -94,6 +94,10 @@ TreatmentRequirements getTreatmentRequirements(const core::Patient& patient) {
             break;
         }
     }
+    // A stocked pack can cover matching wounds during the same visit.
+    for (int& quantity : needs.supplies) {
+        quantity = std::min(quantity, 1);
+    }
     return needs;
 }
 
@@ -897,6 +901,7 @@ bool Simulation::treatPatient(int patientId, TurnReport& report,
 
     const int doctorId = doctor->getId();
     const int nurseId = nurse->getId();
+    report.treatmentAssignments.push_back({patientId, doctorId, nurseId});
     staffLoads[doctorId] += effort;
     staffLoads[nurseId] += effort;
     if (doctor->addExperience(8)) recordLevelUp(report, doctorId);

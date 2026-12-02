@@ -534,6 +534,19 @@ void testMixedTreatmentRecipesAggregateWithoutOverwriting() {
                 needs.supplies[static_cast<std::size_t>(core::SupplyType::Paracetamol)] == 1 &&
                 needs.supplies[static_cast<std::size_t>(core::SupplyType::oxygen)] == 1,
             "las necesidades de fiebre deben acumularse con las de otras lesiones");
+
+    core::Patient multipleCuts(3, "Cortes", core::Priority::High,
+                               core::Personality::Neutral,
+                               core::Gender::Other, 28);
+    for (int injury = 0; injury < 3; ++injury) {
+        multipleCuts.addInjury(core::Injury(core::Cut, 3));
+    }
+    const simulation::TreatmentRequirements capped =
+        simulation::getTreatmentRequirements(multipleCuts);
+    require(capped.supplies[static_cast<std::size_t>(core::SupplyType::Bandage)] == 1 &&
+                capped.supplies[static_cast<std::size_t>(core::SupplyType::alcohol)] == 1 &&
+                capped.supplies[static_cast<std::size_t>(core::SupplyType::Medicalkit_little)] == 1,
+            "un mismo producto debe cubrir las lesiones compatibles de una visita");
 }
 
 void testTreatmentConsumesAndReportsExactlyItsRecipe() {
